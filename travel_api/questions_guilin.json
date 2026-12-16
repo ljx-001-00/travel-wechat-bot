@@ -28,5 +28,11 @@
   {"id": 27, "category": "itinerary", "intent": "itinerary", "question": "桂林三天怎么玩？"},
   {"id": 28, "category": "itinerary", "intent": "itinerary", "question": "求一份桂林两天一夜的行程安排"},
   {"id": 29, "category": "itinerary", "intent": "itinerary", "question": "桂林 1 日游路线推荐"},
-  {"id": 30, "category": "itinerary", "intent": "itinerary", "question": "第一次去桂林，四天怎么安排比较合理？"}
+  {"id": 30, "category": "itinerary", "intent": "itinerary", "question": "第一次去桂林，四天怎么安排比较合理？"},
+  {"id": 31, "category": "fact", "intent": "spots", "question": "象鼻山门票多少钱？", "expect_contains": ["免费", "预约"]},
+  {"id": 32, "category": "fact", "intent": "spots", "question": "芦笛岩开放时间？", "expect_contains": ["¥90", "4月-11月"]},
+  {"id": 33, "category": "fact", "intent": "spots", "question": "漓江游船船票多少钱？", "expect_contains": ["¥215", "¥360"]},
+  {"id": 34, "category": "fact", "intent": "spots", "question": "遇龙河竹筏多少钱？", "expect_contains": ["¥180", "320"]},
+  {"id": 35, "category": "fact", "intent": "spots", "question": "龙脊梯田门票多少钱？", "expect_contains": ["¥80"]},
+  {"id": 36, "category": "fact", "intent": "transport", "question": "桂林到阳朔怎么去？", "expect_contains": ["大巴", "高铁"]}
 ]

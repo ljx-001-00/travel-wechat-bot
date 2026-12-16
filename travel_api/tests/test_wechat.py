@@ -160,7 +160,7 @@ def test_wechat_rate_limit(app_factory):
         "/wechat/callback", query_string=_query(),
         data=_text_xml(msg_id="2002").encode("utf-8"), content_type="application/xml",
     )
-    assert "频繁" in _parse(resp.get_data(as_text=True))["Content"]
+    assert "问得有点快" in _parse(resp.get_data(as_text=True))["Content"]
     assert len(llm.calls) == 2
 
 

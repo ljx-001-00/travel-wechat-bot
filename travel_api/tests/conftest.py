@@ -68,6 +68,7 @@ def app_factory(monkeypatch, tmp_path):
             "DIFY_API_KEY": "",
             "DIFY_WORKFLOW_URL": "https://api.dify.ai/v1/workflows/run",
             "API_KEY": "",
+            "TRAVEL_API_KEY": "",
             "RATE_LIMIT_PER_MIN": "100",
             "WECHAT_TOKEN": "testtoken",
             "WECHAT_APPID": "wx1234567890abcdef",

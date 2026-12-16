@@ -20,7 +20,7 @@ load_dotenv(_BASE_DIR / ".env")
 from db import Database
 from dify_client import DifyClient, DifyError, DifyTimeout
 from intent_router import (
-    blocked_reply, detect_sensitive, is_fact_query, parse_days, route_intent,
+    asks_transport_direction, blocked_reply, detect_sensitive, is_fact_query, parse_days, route_intent,
 )
 from llm_client import DeepSeekClient, LLMError, LLMTimeout
 from rag_service import RagService
@@ -36,7 +36,7 @@ CHAT_FALLBACK_REPLY = "你好～我是桂林旅游小助手，可以问我景点
 TIMEOUT_REPLY_WECHAT = "这个问题需要多查一会儿，请稍后再发一次~"
 TIMEOUT_REPLY_API = "AI 助手暂时开小差了，请稍后再试。"
 BUSY_REPLY = "当前提问的人有点多，请稍后再试~"
-RATE_LIMIT_REPLY = "提问太频繁，请稍后再试"
+RATE_LIMIT_REPLY = "问得有点快，稍等一下再试"
 NON_TEXT_REPLY = "请直接发送文字问题，比如「桂林三天怎么玩」~"
 FALLBACK_REPLY = "抱歉，我这边出了点小问题，请稍后再试。"
 
@@ -319,10 +319,12 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
             # 2. 结构化直答：查 travel_facts（毫秒级，查不到再走 RAG）
             if is_fact_query(message):
-                fact = db.match_fact(message)
+                fact = db.match_fact(message, prefer_transport=asks_transport_direction(message))
                 if fact:
                     intent = _FACT_INTENT.get(fact.get("type"), "spots")
                     reply = _format_fact_reply(fact)
+                    if channel == "wechat":
+                        reply = _truncate(reply, 120)
                     update_session(openid, message, reply)
                     return finished(reply, intent)
 
@@ -409,8 +411,8 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
     @app.route("/api/chat", methods=["POST"])
     def api_chat():
-        """JSON 问答接口（小程序 / 调试用），API_KEY 非空时校验 X-API-Key。"""
-        api_key = os.environ.get("API_KEY", "")
+        """JSON 问答接口（小程序 / 调试用），TRAVEL_API_KEY（兼容旧名 API_KEY）非空时校验 X-API-Key。"""
+        api_key = os.environ.get("TRAVEL_API_KEY") or os.environ.get("API_KEY", "")
         if api_key:
             given = request.headers.get("X-API-Key", "")
             if not hmac.compare_digest(given, api_key):
@@ -424,7 +426,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
         if not isinstance(visited, list):
             visited = []
         if not rate_limiter.allow("api:" + openid):
-            return jsonify({"reply": RATE_LIMIT_REPLY, "intent": "blocked", "itinerary": None, "latency_ms": 0})
+            return jsonify({"reply": RATE_LIMIT_REPLY, "intent": "chat", "itinerary": None, "latency_ms": 0})
         result = answer(openid, message, visited_cities=visited, channel="api")
         return jsonify(result)
 

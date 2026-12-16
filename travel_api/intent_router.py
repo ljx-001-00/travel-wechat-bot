@@ -60,6 +60,16 @@ def is_fact_query(text):
     return bool(_FACT_QUERY_RE.search(str(text or "")))
 
 
+_TRANSPORT_ASK_RE = re.compile(
+    r"(怎么去|怎么到|怎么走|怎么坐车|如何前往|怎么前往|怎样去|如何去|如何到)"
+)
+
+
+def asks_transport_direction(text):
+    """是否在问「怎么去/怎么到/如何前往」类路线问题（直答时优先匹配交通事实）。"""
+    return bool(_TRANSPORT_ASK_RE.search(str(text or "")))
+
+
 # ==================== 意图关键词（按优先级匹配）====================
 _ITINERARY_RE = re.compile(
     r"(行程|攻略|路线|规划|怎么玩|怎么安排|如何安排|怎么规划|几日游|\d+\s*日游|"

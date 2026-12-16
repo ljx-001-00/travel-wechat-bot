@@ -102,6 +102,7 @@ def main():
 
     results = []
     mismatches = 0
+    point_fails = 0
     for q in questions:
         t0 = time.time()
         if args.channel == "wechat":
@@ -114,6 +115,8 @@ def main():
             data = resp.get_json() or {}
             reply, intent = data.get("reply", ""), data.get("intent")
         latency_ms = int((time.time() - t0) * 1000)
+        points = q.get("expect_contains") or []
+        missing = [p for p in points if p not in reply]
         row = {
             "id": q["id"],
             "question": q["question"],
@@ -123,21 +126,34 @@ def main():
             "reply_len": len(reply),
             "reply": reply,
         }
+        if points:
+            row["expect_contains"] = points
+            row["missing_points"] = missing
         if intent is not None and intent != q["intent"]:
             mismatches += 1
             row["intent_ok"] = False
+        if missing:
+            point_fails += 1
         results.append(row)
-        flag = "" if row.get("intent_ok", True) else "  <-- 意图不符"
+        flags = []
+        if not row.get("intent_ok", True):
+            flags.append("意图不符")
+        if missing:
+            flags.append("缺要点:%s" % ",".join(missing))
+        flag = ("  <-- " + "；".join(flags)) if flags else ""
         print("[%02d] %-14s %4dms %3d字 %s %s" % (
             q["id"], q["intent"], latency_ms, len(reply), q["question"], flag))
         print("     -> %s" % reply.replace("\n", " ")[:100])
+        if points:
+            print("     期望直答要点: %s（命中%s）" % (
+                " / ".join(points), "全部" if not missing else "缺失 " + ",".join(missing)))
 
     with open(args.out, "w", encoding="utf-8") as f:
         json.dump(results, f, ensure_ascii=False, indent=2)
     empty = sum(1 for r in results if not r["reply"])
-    print("\n完成 %d 问，空回复 %d，意图不符 %d，清单已写入 %s" % (
-        len(results), empty, mismatches, args.out))
-    if empty or mismatches:
+    print("\n完成 %d 问，空回复 %d，意图不符 %d，直答要点不符 %d，清单已写入 %s" % (
+        len(results), empty, mismatches, point_fails, args.out))
+    if empty or mismatches or point_fails:
         sys.exit(1)
 
 

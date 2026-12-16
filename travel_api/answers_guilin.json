@@ -13,7 +13,7 @@
     "question": "象鼻山好玩吗？",
     "expected_intent": "spots",
     "intent": "spots",
-    "latency_ms": 6,
+    "latency_ms": 4,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -22,7 +22,7 @@
     "question": "两江四湖夜游值得去吗？",
     "expected_intent": "spots",
     "intent": "spots",
-    "latency_ms": 8,
+    "latency_ms": 4,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -49,7 +49,7 @@
     "question": "龙脊梯田有什么好玩的？",
     "expected_intent": "spots",
     "intent": "spots",
-    "latency_ms": 6,
+    "latency_ms": 7,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -58,7 +58,7 @@
     "question": "东西巷晚上逛什么？",
     "expected_intent": "spots",
     "intent": "spots",
-    "latency_ms": 5,
+    "latency_ms": 7,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -67,7 +67,7 @@
     "question": "遇龙河和漓江哪个更值得去？",
     "expected_intent": "spots",
     "intent": "spots",
-    "latency_ms": 6,
+    "latency_ms": 4,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -85,7 +85,7 @@
     "question": "阳朔啤酒鱼推荐去哪吃？",
     "expected_intent": "food",
     "intent": "food",
-    "latency_ms": 5,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -94,7 +94,7 @@
     "question": "桂林油茶是什么味道？",
     "expected_intent": "food",
     "intent": "food",
-    "latency_ms": 7,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -103,7 +103,7 @@
     "question": "桂林有什么特产可以带回家？",
     "expected_intent": "food",
     "intent": "food",
-    "latency_ms": 5,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -112,7 +112,7 @@
     "question": "东西巷附近有什么小吃？",
     "expected_intent": "food",
     "intent": "food",
-    "latency_ms": 7,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -130,7 +130,7 @@
     "question": "桂林北站离市区远吗？",
     "expected_intent": "transport",
     "intent": "transport",
-    "latency_ms": 6,
+    "latency_ms": 5,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -139,7 +139,7 @@
     "question": "去阳朔坐大巴还是高铁方便？",
     "expected_intent": "transport",
     "intent": "transport",
-    "latency_ms": 8,
+    "latency_ms": 5,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -148,7 +148,7 @@
     "question": "桂林市区交通方便吗？",
     "expected_intent": "transport",
     "intent": "transport",
-    "latency_ms": 6,
+    "latency_ms": 5,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -166,7 +166,7 @@
     "question": "桂林住宿住哪个区域方便？",
     "expected_intent": "hotel",
     "intent": "hotel",
-    "latency_ms": 7,
+    "latency_ms": 4,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -175,7 +175,7 @@
     "question": "阳朔西街附近的民宿吵不吵？",
     "expected_intent": "hotel",
     "intent": "hotel",
-    "latency_ms": 7,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -184,7 +184,7 @@
     "question": "遇龙河周边有什么好的酒店？",
     "expected_intent": "hotel",
     "intent": "hotel",
-    "latency_ms": 7,
+    "latency_ms": 4,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -193,7 +193,7 @@
     "question": "带老人去桂林住哪里比较安静？",
     "expected_intent": "hotel",
     "intent": "hotel",
-    "latency_ms": 7,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -202,7 +202,7 @@
     "question": "去桂林玩三天大概要花多少钱？",
     "expected_intent": "budget",
     "intent": "budget",
-    "latency_ms": 7,
+    "latency_ms": 6,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -229,7 +229,7 @@
     "question": "两个人去桂林预算 3000 够吗？",
     "expected_intent": "budget",
     "intent": "budget",
-    "latency_ms": 6,
+    "latency_ms": 5,
     "reply_len": 23,
     "reply": "（mock 回答）已根据参考资料生成简短答复。"
   },
@@ -238,7 +238,7 @@
     "question": "桂林三天怎么玩？",
     "expected_intent": "itinerary",
     "intent": "itinerary",
-    "latency_ms": 6,
+    "latency_ms": 4,
     "reply_len": 28,
     "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
   },
@@ -265,8 +265,91 @@
     "question": "第一次去桂林，四天怎么安排比较合理？",
     "expected_intent": "itinerary",
     "intent": "itinerary",
-    "latency_ms": 5,
+    "latency_ms": 4,
     "reply_len": 28,
     "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
+  },
+  {
+    "id": 31,
+    "question": "象鼻山门票多少钱？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 120,
+    "reply": "象鼻山（桂林）；开放时间：11月-3月 07:00-18:30；4月-10月 06:30-19:00（以官方为准）；门票：免费，需实名预约零元票；桂林城徽，漓江与桃花江汇合处；提前1-7天在景区官方渠道实名预约，节假日名额紧；游玩约1小时。",
+    "expect_contains": [
+      "免费",
+      "预约"
+    ],
+    "missing_points": []
+  },
+  {
+    "id": 32,
+    "question": "芦笛岩开放时间？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 5,
+    "reply_len": 116,
+    "reply": "芦笛岩（桂林）；开放时间：4月-11月 07:30-18:00；12月-3月 08:00-17:30（以官方为准）；门票：成人¥90，优惠票¥45，1.2米以下免费；喀斯特溶洞，单程游览约1-1.5小时，含讲解；避开上午旅行团高峰。",
+    "expect_contains": [
+      "¥90",
+      "4月-11月"
+    ],
+    "missing_points": []
+  },
+  {
+    "id": 33,
+    "question": "漓江游船船票多少钱？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 5,
+    "reply_len": 140,
+    "reply": "漓江游船（桂林→阳朔）（桂林）；开放时间：约09:00-09:30发船，航程约4小时（以官方为准）；门票：三星船¥215/人起；四星船¥360/人起（含景区门票，勿重复购票）；磨盘山码头三星船、竹江码头四星船；单程顺流到阳朔；提前1天以上实名购票；12月-2月枯水期航线可能调整。",
+    "expect_contains": [
+      "¥215",
+      "¥360"
+    ],
+    "missing_points": []
+  },
+  {
+    "id": 34,
+    "question": "遇龙河竹筏多少钱？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 136,
+    "reply": "遇龙河竹筏（阳朔）；开放时间：约08:00-17:30/18:00（各码头不同，以官方为准）；门票：双人筏¥180-320/筏（按路段）；多人休闲筏约¥45/人起；金龙桥→旧县约80-90分钟过9个坝；水厄底→工农桥约45分钟；前一晚20:00官方渠道放次日票；涨水停漂。",
+    "expect_contains": [
+      "¥180",
+      "320"
+    ],
+    "missing_points": []
+  },
+  {
+    "id": 35,
+    "question": "龙脊梯田门票多少钱？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 114,
+    "reply": "龙脊梯田（桂林）；开放时间：全天开放（以官方为准）；门票：门票¥80/人；景区接驳车约¥40；金坑索道单程¥55/往返¥100；龙胜县，桂林出发约2小时车程；平安寨与大寨金坑两大观景区；9-10月稻谷金黄最美，建议住一晚看日出。",
+    "expect_contains": [
+      "¥80"
+    ],
+    "missing_points": []
+  },
+  {
+    "id": 36,
+    "question": "桂林到阳朔怎么去？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 5,
+    "reply_len": 92,
+    "reply": "桂林→阳朔（桂林）；开放时间：班次以官方为准；门票：大巴约¥30-40；高铁桂林北/西→阳朔站约¥20-30；漓江游船单程直达阳朔是最经典走法；阳朔高铁站距县城约40分钟车程，需接驳。",
+    "expect_contains": [
+      "大巴",
+      "高铁"
+    ],
+    "missing_points": []
   }
 ]

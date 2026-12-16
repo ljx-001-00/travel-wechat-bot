@@ -141,11 +141,84 @@ def test_rate_limit(app_factory):
     client = app.test_client()
     for _ in range(2):
         data = client.post("/api/chat", json={"openid": "u1", "message": "你好"}).get_json()
-        assert "频繁" not in data["reply"]
+        assert "问得有点快" not in data["reply"]
     third = client.post("/api/chat", json={"openid": "u1", "message": "你好"}).get_json()
-    assert "频繁" in third["reply"]
-    assert third["intent"] == "blocked"
+    assert "问得有点快" in third["reply"]
+    assert third["intent"] == "chat"
     assert len(db_rows()) == 2
+
+
+def test_travel_api_key_env(app_factory):
+    app = app_factory(TRAVEL_API_KEY="new-key", API_KEY="old-key")
+    client = app.test_client()
+    body = {"openid": "u1", "message": "你好"}
+    assert client.post("/api/chat", json=body).status_code == 401
+    assert client.post("/api/chat", json=body, headers={"X-API-Key": "old-key"}).status_code == 401
+    assert client.post("/api/chat", json=body, headers={"X-API-Key": "new-key"}).status_code == 200
+    # 只设 TRAVEL_API_KEY 时同样生效
+    app2 = app_factory(TRAVEL_API_KEY="only-key", API_KEY="")
+    client2 = app2.test_client()
+    assert client2.post("/api/chat", json=body).status_code == 401
+    assert client2.post(
+        "/api/chat", json=body, headers={"X-API-Key": "only-key"}
+    ).status_code == 200
+
+
+def test_fact_direct_answers_from_csv(app_factory):
+    llm = FakeLLM()
+    app = app_factory(llm_client=llm)
+    client = app.test_client()
+    d1 = client.post(
+        "/api/chat", json={"openid": "u1", "message": "象鼻山门票多少钱"}
+    ).get_json()
+    assert d1["intent"] == "spots"
+    assert "免费" in d1["reply"] and "预约" in d1["reply"]
+    d2 = client.post(
+        "/api/chat", json={"openid": "u2", "message": "芦笛岩开放时间"}
+    ).get_json()
+    assert d2["intent"] == "spots"
+    assert "¥90" in d2["reply"]
+    assert "4月-11月" in d2["reply"] and "08:00-17:30" in d2["reply"]
+    assert llm.calls == []
+
+
+def test_transport_direction_prefers_transport_fact(app_factory):
+    llm = FakeLLM()
+    app = app_factory(llm_client=llm)
+    client = app.test_client()
+    for question in ("桂林到阳朔怎么去", "桂林怎么去阳朔"):
+        data = client.post(
+            "/api/chat", json={"openid": "u1", "message": question}
+        ).get_json()
+        assert data["intent"] == "transport", question
+        assert "大巴" in data["reply"] and "高铁" in data["reply"], question
+    assert llm.calls == []
+
+
+def test_seed_facts_sync_from_csv_idempotent(app_factory):
+    import sqlite3
+    from db import Database
+
+    app_factory()
+    db_path = os.environ["DB_PATH"]
+    conn = sqlite3.connect(db_path)
+    conn.execute("DELETE FROM travel_facts WHERE name='象鼻山'")
+    conn.execute(
+        "INSERT INTO travel_facts(city,name,type,open_time,ticket,note) "
+        "VALUES('旧城','旧景点','spot','','','')"
+    )
+    conn.commit()
+    conn.close()
+
+    Database(db_path)  # 重新初始化应按 CSV 全量同步
+    conn = sqlite3.connect(db_path)
+    total = conn.execute("SELECT COUNT(*) FROM travel_facts").fetchone()[0]
+    stale = conn.execute("SELECT COUNT(*) FROM travel_facts WHERE name='旧景点'").fetchone()[0]
+    ticket = conn.execute("SELECT ticket FROM travel_facts WHERE name='象鼻山'").fetchone()[0]
+    conn.close()
+    assert total == 14
+    assert stale == 0
+    assert "预约" in ticket
 
 
 def test_itinerary_structured_json(app_factory):
@@ -209,10 +282,10 @@ def test_history_context_injected(app_factory):
     assert len(llm.calls) == 2
     user_msg = llm.calls[-1]["messages"][-1]["content"]
     assert "对话历史摘要" in user_msg
-    assert "象鼻山" in user_msg
+    assert "问：象鼻山好玩吗" in user_msg
     # 另一个 openid 不带历史
     client.post("/api/chat", json={"openid": "u2", "message": "桂林还有什么好吃的"})
-    assert "象鼻山" not in llm.calls[-1]["messages"][-1]["content"]
+    assert "对话历史摘要" not in llm.calls[-1]["messages"][-1]["content"]
 
 
 def test_bad_request_returns_400_not_500(app_factory):

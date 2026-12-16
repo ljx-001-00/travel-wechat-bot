@@ -1,52 +1,74 @@
 # -*- coding: utf-8 -*-
 """SQLite 初始化与读写：qa_log / travel_facts / sessions 三张表。"""
 
+import csv
+import logging
 import os
+import re
 import sqlite3
+
+logger = logging.getLogger(__name__)
 
 _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 _SCHEMA_PATH = os.path.join(_BASE_DIR, "schema.sql")
+_SEED_CSV = os.path.join(_BASE_DIR, "guilin-seed-facts.csv")
 
-# 桂林结构化事实种子数据（type: spot|transport|hotel；票价/时间以官方为准）
-_SEED_FACTS = [
-    ("桂林", "象鼻山", "spot", "以官方为准（约 06:30–21:30，季节性调整）", "以官方为准",
-     "位于象山区滨江路两江四湖景区内，游玩约 1 小时"),
-    ("桂林", "漓江", "spot", "以官方为准（游船分上午/下午班次）", "以官方为准",
-     "精华段杨堤—兴坪，游船约 4 小时，竹筏约 1–2 小时"),
-    ("桂林", "两江四湖", "spot", "以官方为准（夜游约 19:00 起）", "以官方为准",
-     "夜游约 1.5–2 小时，日月双塔是标志景观"),
-    ("桂林", "芦笛岩", "spot", "以官方为准（约 08:00–17:30）", "以官方为准",
-     "位于秀峰区，溶洞游览约 1 小时"),
-    ("桂林", "东西巷", "spot", "全天开放（店铺营业时间以实际为准）", "免费",
-     "位于秀峰区靖江王城旁，历史街区，晚上逛更有氛围"),
-    ("桂林", "龙脊梯田", "spot", "以官方为准（金坑大寨/平安寨分寨售票）", "以官方为准",
-     "位于龙胜县，距市区约 2 小时车程，建议住一晚"),
-    ("桂林", "阳朔", "spot", "全天开放（各景点单独收费）", "阳朔县城免费，项目另收费以官方为准",
-     "西街、十里画廊、兴坪古镇，建议住 1–2 晚"),
-    ("桂林", "遇龙河", "spot", "以官方为准（竹筏分段售票）", "以官方为准",
-     "位于阳朔县，竹筏漂流约 1.5–2 小时，金龙桥—旧县段经典"),
-    ("桂林", "两江机场", "transport", "全天", "—",
-     "两江国际机场距市区约 30 公里，有机场大巴和出租车，班次与票价以官方为准"),
-    ("桂林", "桂林北站", "transport", "全天", "—",
-     "高铁主要停靠站，位于市区北侧，可乘公交/打车进市区，班次以官方为准"),
-    ("桂林", "桂林站", "transport", "全天", "—",
-     "位于市中心，去象鼻山、东西巷较近，班次以官方为准"),
-    ("桂林", "桂林西站", "transport", "全天", "—",
-     "离市区较远、班次相对少，购票时注意区分车站"),
-]
+_CSV_FIELDS = ("city", "name", "type", "open_time", "ticket", "note")
+_PAREN_RE = re.compile(r"[（(][^）)]*[）)]")
+_ROUTE_SPLIT_RE = re.compile(r"→|->|到|至")
+
+
+def _norm_text(text):
+    """统一「→ / 至 / 到」写法，便于路线类名称（桂林→阳朔）匹配「桂林到阳朔」。"""
+    return str(text or "").replace("→", "到").replace("->", "到").replace("至", "到")
+
+
+def _match_score(name, text_norm):
+    """判断事实名称是否匹配问题文本，返回匹配强度（0 表示不匹配）。"""
+    name_norm = _norm_text(name).strip()
+    if not name_norm:
+        return 0
+    if name_norm in text_norm:
+        return 100 + len(name_norm)
+    # 带括号后缀的名称用主名匹配，如「漓江游船（桂林→阳朔）」可用「漓江游船」匹配
+    base = _PAREN_RE.sub("", name_norm).strip()
+    if base and base != name_norm and base in text_norm:
+        return 80 + len(base)
+    # 路线型名称（桂林→阳朔 / 杨堤→兴坪竹筏）：端点都出现即算命中，如「桂林怎么去阳朔」
+    if _ROUTE_SPLIT_RE.search(name_norm):
+        parts = [p.strip() for p in _ROUTE_SPLIT_RE.split(name_norm) if p.strip()]
+        if len(parts) >= 2 and all(p in text_norm for p in parts):
+            return 50 + len(name_norm)
+    return 0
+
+
+def _load_seed_facts(csv_path=None):
+    """从 CSV 读取桂林事实种子，返回 (city,name,type,open_time,ticket,note) 元组列表。"""
+    path = csv_path or os.environ.get("SEED_FACTS_CSV") or _SEED_CSV
+    if not os.path.isfile(path):
+        logger.warning("种子事实 CSV 不存在，跳过同步: %s", path)
+        return None
+    rows = []
+    with open(path, "r", encoding="utf-8-sig", newline="") as f:
+        for item in csv.DictReader(f):
+            name = (item.get("name") or "").strip()
+            if not name:
+                continue
+            rows.append(tuple((item.get(field) or "").strip() for field in _CSV_FIELDS))
+    return rows
 
 
 class Database:
     """SQLite 访问封装：每次操作单独建连接，线程安全由 SQLite 自身保证。"""
 
     def __init__(self, db_path=None):
-        """初始化数据库：建表，并在 travel_facts 为空时灌入桂林种子数据。"""
+        """初始化数据库：建表，并按 CSV 幂等同步 travel_facts。"""
         self.db_path = db_path or os.environ.get("DB_PATH") or os.path.join(_BASE_DIR, "travel.db")
         parent = os.path.dirname(os.path.abspath(self.db_path))
         if parent and not os.path.isdir(parent):
             os.makedirs(parent, exist_ok=True)
         self.init_schema()
-        self._seed_facts()
+        self._sync_facts()
 
     def _connect(self):
         conn = sqlite3.connect(self.db_path, timeout=10)
@@ -64,18 +86,20 @@ class Database:
         finally:
             conn.close()
 
-    def _seed_facts(self):
-        """travel_facts 为空时灌入种子数据，避免重启重复插入。"""
+    def _sync_facts(self):
+        """按 CSV 全量同步 travel_facts：按 city+name 覆盖更新，CSV 里没有的旧行一并清掉。"""
+        rows = _load_seed_facts()
+        if rows is None:
+            return
         conn = self._connect()
         try:
-            count = conn.execute("SELECT COUNT(*) FROM travel_facts").fetchone()[0]
-            if count == 0:
+            with conn:
+                conn.execute("DELETE FROM travel_facts")
                 conn.executemany(
                     "INSERT INTO travel_facts(city, name, type, open_time, ticket, note) "
                     "VALUES (?, ?, ?, ?, ?, ?)",
-                    _SEED_FACTS,
+                    rows,
                 )
-                conn.commit()
         finally:
             conn.close()
 
@@ -127,15 +151,37 @@ class Database:
         finally:
             conn.close()
 
-    def match_fact(self, text):
-        """在消息里匹配 travel_facts 中的名称（长名称优先），返回 dict 或 None。"""
+    def match_fact(self, text, prefer_transport=False):
+        """匹配 travel_facts 中与问题最相关的一条事实，没有返回 None。
+
+        支持名称子串、去括号主名、路线端点匹配；prefer_transport=True 时
+        （「怎么去/怎么到/如何前往」类问路问题）优先在 type=transport 行里找，
+        找不到再退回全部类型。
+        """
+        text_norm = _norm_text(text)
         conn = self._connect()
         try:
-            row = conn.execute(
-                "SELECT city, name, type, open_time, ticket, note FROM travel_facts "
-                "WHERE instr(?, name) > 0 ORDER BY length(name) DESC LIMIT 1",
-                (str(text or ""),),
-            ).fetchone()
-            return dict(row) if row else None
+            rows = [
+                dict(r) for r in conn.execute(
+                    "SELECT city, name, type, open_time, ticket, note FROM travel_facts"
+                )
+            ]
         finally:
             conn.close()
+
+        def _best(candidates):
+            scored = []
+            for row in candidates:
+                score = _match_score(row["name"], text_norm)
+                if score:
+                    scored.append((score, row))
+            if not scored:
+                return None
+            scored.sort(key=lambda item: item[0], reverse=True)
+            return scored[0][1]
+
+        if prefer_transport:
+            hit = _best([r for r in rows if r["type"] == "transport"])
+            if hit:
+                return hit
+        return _best(rows)

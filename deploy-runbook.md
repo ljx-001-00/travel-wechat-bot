@@ -15,7 +15,7 @@
 2. **装环境**（复用既有部署包 `altare-bootstrap.sh`）：python3、python3-venv、git、tmux；确认内存与磁盘余量（4.4 GiB / 15 GiB）。
 3. **拉代码**：`git clone` 仓库（公开仓无需凭据），切分支 `feat/travel-api`，进 `travel_api/`。
 4. **建 venv 装依赖**：`pip install -r requirements.txt`（含 sentence-transformers + torch CPU，预计 20–40 分钟；磁盘不足时改用 ONNX 轻量嵌入方案，先报 Lin）。**若确认只用 Dify 模式**（`GENERATION_MODE=dify`，推荐），可轻量安装 `pip install flask waitress python-dotenv requests wechatpy cryptography` 跳过 torch（sentence-transformers/openai/rank-bm25/jieba 仅本地降级 `GENERATION_MODE=local` 需要）。重排器默认关（`USE_RERANKER=0`）。
-5. **写 env**：容器内 `travel_api/.env`（chmod 600）：`PORT=8080`、`GENERATION_MODE=dify`、`DIFY_API_KEY=<Dify 云端应用 API Key>`、`DIFY_WORKFLOW_URL=https://api.dify.ai/v1/workflows/run`、`DEEPSEEK_API_KEY=<仅 local 降级模式用，dify 模式可留空，DeepSeek Key 配在 Dify 云端>`、`USE_RERANKER=0`、`DB_PATH=./travel.db`、`EMBED_MODEL=BAAI/bge-small-zh-v1.5`、`KNOWLEDGE_DIR=./knowledge`、`RATE_LIMIT_PER_MIN=10`、`API_KEY=<Ren 用 openssl rand -hex 24 生成，只给 /api/chat（小程序 M2）用>`、`WECHAT_TOKEN=<与公众号后台服务器配置一致>`、`WECHAT_APPID=<公众号 AppID>`、`WECHAT_AES_KEY=<EncodingAESKey，明文模式留空>`、`WECHAT_SYNC_TIMEOUT=4.2`、`WECHAT_MAX_TOKENS=220`、`WECHAT_MAX_CONCURRENCY=8`。key 不经过聊天记录：Lin 在控制台终端自己输入，或 Ren 指导他用 echo 写入。若首次启动下载嵌入模型卡住，在 `.env` 追加 `HF_ENDPOINT=https://hf-mirror.com` 后重启。
+5. **写 env**：容器内 `travel_api/.env`（chmod 600）：`PORT=8080`、`GENERATION_MODE=dify`、`DIFY_API_KEY=<Dify 云端应用 API Key>`、`DIFY_WORKFLOW_URL=https://api.dify.ai/v1/workflows/run`、`DEEPSEEK_API_KEY=<仅 local 降级模式用，dify 模式可留空，DeepSeek Key 配在 Dify 云端>`、`USE_RERANKER=0`、`DB_PATH=./travel.db`、`EMBED_MODEL=BAAI/bge-small-zh-v1.5`、`KNOWLEDGE_DIR=./knowledge`、`RATE_LIMIT_PER_MIN=10`、`TRAVEL_API_KEY=<Ren 用 openssl rand -hex 24 生成，只给 /api/chat（小程序 M2）用，兼容旧名 API_KEY>`、`WECHAT_TOKEN=<与公众号后台服务器配置一致>`、`WECHAT_APPID=<公众号 AppID>`、`WECHAT_AES_KEY=<EncodingAESKey，明文模式留空>`、`WECHAT_SYNC_TIMEOUT=4.2`、`WECHAT_MAX_TOKENS=220`、`WECHAT_MAX_CONCURRENCY=8`。key 不经过聊天记录：Lin 在控制台终端自己输入，或 Ren 指导他用 echo 写入。若首次启动下载嵌入模型卡住，在 `.env` 追加 `HF_ENDPOINT=https://hf-mirror.com` 后重启。
 6. **Dify 云端工作流 + 初始化**：按 `travel_api/DIFY_SETUP.md` 在 Dify 云建工作流（开始节点输入 `query`/`instruction`，知识检索挂 guilin.md，LLM 挂 DeepSeek，结束节点输出 `answer`），发布并创建 API Key；`run_questions.py` 跑 30 问答通（真实 Dify）。本地初始化：跑 schema 建表、灌 `travel_facts` 种子数据；启动后 curl 验证：`/health` 返回 `{"status":"ok","kb_chunks": >0,"db":"ok"}`（kb_chunks 为本地文档块数，Dify 模式下只表示文档在位）；按微信签名公式构造 GET 调 `/wechat/callback` 应原样回 `echostr`；构造 POST（微信 XML）应返回被动回复 XML；带 `X-API-Key` 调 `/api/chat` 应返回 JSON。
 7. **保活（systemd 优先）**：先确认容器里 systemd 在跑：`ps -p 1 -o comm=` 输出 `systemd`。
    - **是 systemd**：把代码放 `/opt/travel_api`（其他路径用 `APP_DIR=` 覆盖），执行 `sudo APP_DIR=/opt/travel_api bash deploy/install-systemd.sh`。它会装上：
@@ -29,7 +29,7 @@
    - 把隧道域名填进 `.env` 的 `TUNNEL_URL=https://<隧道域名>`，`healthcheck.sh` 才能探测公网入口并在失效时重启 `altr-tunnel`。
    - 注意：**URL 变了（如降级 Cloudflare Quick Tunnel）脚本只能在日志里告警，仍需人工去公众号后台改服务器配置并重新启用**。先确认 `altr` 已在该容器内登录（重连脚本不负责登录）。
 9. **公众号接入**：公众号后台「设置与开发 → 基本配置 → 服务器配置」：URL 填 `https://<隧道域名>/wechat/callback`，Token 与 `WECHAT_TOKEN` 一致，EncodingAESKey 与 `WECHAT_AES_KEY` 一致（或选明文模式），消息加解密方式选安全模式/明文模式（与 env 对应），点提交（微信会发 GET 验签）→ 启用。真机在公众号对话框发「桂林有什么好玩的」→ 5 秒内收到回复；再测「桂林两天怎么玩」「那吃的呢」验证行程精简与多轮上下文。M2 小程序（`aiChat` 云函数）后置，不影响本步验收。
-10. **验收**：公众号真机跑 `questions_guilin.json` 30 问：P95 回复 < 5s、答不完时收到兜底话术不空白、事实错误 0、敏感话术拦截、行程回复 ≤ 150 字；72 小时稳定观察（健康检查日志）。另抽查：`/api/chat` 无 `X-API-Key` 回 401、同一 openid 一分钟内第 11 次请求回「提问太频繁」；公众号同一问题连发不被限流误伤。
+10. **验收**：公众号真机跑 `questions_guilin.json` 36 问（含 6 个直答问）：P95 回复 < 5s、答不完时收到兜底话术不空白、事实错误 0、敏感话术拦截、行程回复 ≤ 150 字；直答 6 问要点命中（象鼻山免费/预约、芦笛岩 ¥90/季节时间、漓江游船 ¥215/¥360、遇龙河竹筏 ¥180/320、龙脊 ¥80、桂林到阳朔大巴/高铁）；72 小时稳定观察（健康检查日志）。另抽查：`/api/chat` 无 `X-API-Key` 回 401、同一 openid 一分钟内第 11 次请求回「问得有点快，稍等一下再试」（intent=chat）；公众号同一问题连发不被限流误伤。
 
 ## 回滚
 
@@ -43,5 +43,5 @@
 ## 安全
 
 - 微信回调：`GET/POST /wechat/callback` 强制验签（签名错误 403）；部署时优先设 `WECHAT_AES_KEY` 走安全模式；`WECHAT_TOKEN`、`WECHAT_APPID`、`WECHAT_AES_KEY` 与 DeepSeek key 一样只进 `.env`，不进聊天与仓库。
-- 鉴权与限流已在 M1 实现：`API_KEY` 非空时 `/api/chat` 校验请求头 `X-API-Key`（错/缺回 401）；限流按 openid 每分钟 `RATE_LIMIT_PER_MIN`（默认 10）次，超限回固定提示且不落库。公众号链路靠微信验签，不校验 `API_KEY`。**部署时仍必须设置 `API_KEY`**（隧道公开可达，`/api/chat` 防刷），M2 云函数与后端各存一份相同密钥；修改密钥需两端同步重启。
+- 鉴权与限流已在 M1 实现（M1-FIX 起 env 名统一为 `TRAVEL_API_KEY`，仍兼容旧名 `API_KEY`）：非空时 `/api/chat` 校验请求头 `X-API-Key`（错/缺回 401）；限流按 openid 每分钟 `RATE_LIMIT_PER_MIN`（默认 10）次，超限回固定提示（`intent=chat`，不落库）。公众号链路靠微信验签，不校验 `TRAVEL_API_KEY`。**部署时仍必须设置 `TRAVEL_API_KEY`**（隧道公开可达，`/api/chat` 防刷），M2 云函数与后端各存一份相同密钥；修改密钥需两端同步重启。
 - 日志不记录 key；`.env` 不入仓（`.gitignore` 已覆盖时确认）；`/health` 泄露面仅限状态与 `kb_chunks` 数量。
