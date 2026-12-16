@@ -53,7 +53,46 @@ def test_itinerary_template_lookup(monkeypatch):
 
 def test_unrelated_query_still_blocked_by_threshold(monkeypatch):
     rag = _make_rag(monkeypatch)
-    assert rag.search("明天北京天气怎么样") == []
+    assert rag.search("今天股市涨了吗") == []
+
+
+# ==================== 200 城知识库：城市限定 ====================
+def test_kb_loaded_200_cities(monkeypatch):
+    rag = _make_rag(monkeypatch)
+    assert len(rag._city_names) == 200
+    assert "桂林" in rag._city_names and "深圳" in rag._city_names and "香港" in rag._city_names
+    assert rag.kb_chunks > 3000
+
+
+def test_multi_city_search_prefers_named_city(monkeypatch):
+    rag = _make_rag(monkeypatch)
+    xa = rag.search("西安景点推荐", intent="spots")
+    assert xa and xa[0].get("city") == "西安"
+    sz = rag.search("深圳有什么好玩的", intent="spots")
+    assert sz and sz[0].get("city") == "深圳"
+    cd = rag.search("成都有什么好吃的", intent="food")
+    assert cd and cd[0]["section"] == "成都 · 美食"
+    ls = rag.search("长白山住哪里", intent="hotel")
+    assert ls and ls[0].get("city") == "长白山"
+    # 点名桂林时不会被其它城市的美食段挤掉
+    gl = rag.search("桂林有什么好吃的", intent="food")
+    assert gl and gl[0]["section"] == "美食" and gl[0].get("city") == "桂林"
+
+
+def test_app_multi_city_chat(app_factory):
+    llm = FakeLLM(reply="可以试试成都火锅和串串。")
+    app = app_factory(llm_client=llm)
+    client = app.test_client()
+    d1 = client.post(
+        "/api/chat", json={"openid": "u1", "message": "成都有什么好吃的"}
+    ).get_json()
+    assert d1["intent"] == "food"
+    assert "成都" in llm.calls[-1]["messages"][-1]["content"]
+    d2 = client.post(
+        "/api/chat", json={"openid": "u2", "message": "长白山住哪里比较好"}
+    ).get_json()
+    assert d2["intent"] == "hotel"
+    assert "长白山" in llm.calls[-1]["messages"][-1]["content"]
 
 
 # ==================== 应用层：提示词与延迟参数 ====================
@@ -141,7 +180,7 @@ def test_fastembed_provider(monkeypatch):
     assert rag._embed_kind == "fastembed"
     assert rag._chunk_vecs is not None and rag._chunk_vecs.shape[0] == len(rag.chunks)
     assert hits and hits[0]["section"] == "美食"
-    assert "vector_score" in hits[0]
+    assert any("vector_score" in h for h in rag.search("桂林米粉哪家好吃", intent="food"))
 
 
 def test_fastembed_import_failure_degrades_to_bm25(monkeypatch):

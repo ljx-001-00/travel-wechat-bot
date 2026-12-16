@@ -18,7 +18,8 @@
 
 ## 目录
 
-- `travel_api/`：服务代码、测试、知识库（`knowledge/guilin.md`）、事实种子（`guilin-seed-facts.csv`）、验收问题
+- `travel_api/`：服务代码、测试、知识库（`knowledge/` 下 200 座城市的 Markdown：站点 82 城 + 扩展 118 城）、事实种子（`guilin-seed-facts.csv`）、验收问题
+- `travel_api/knowledge_src/`：扩展 118 城的卡片数据源（导出脚本在行迹站点工程 `scripts/export_travel_kb.py`，`--extra-dir` 合并导出）
 - `travel_api/deploy/`：systemd 单元、隧道守护（断线自动重连）、健康巡检
 - `travel_api/DIFY_SETUP.md`：Dify 云端工作流配置步骤
 - `deploy-runbook.md`：部署手册（Altare 沙箱 + 隧道 + 公众号后台）
@@ -31,7 +32,7 @@ cd travel_api
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                 # 按实际填写，.env 不入库
-python -m pytest tests -q                            # 64 个测试（mock，不耗额度）
+python -m pytest tests -q                            # 67 个测试（mock，不耗额度）
 python run_questions.py --mock                       # 36 个验收问题（含 6 个直答问，mock）
 python bench_latency.py --mock                       # 三问冒烟 + 延迟验收（mock）
 python app.py                                        # 启动服务（waitress）

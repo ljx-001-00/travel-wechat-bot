@@ -116,7 +116,7 @@ def test_no_context_fallback_no_llm(app_factory):
     llm = FakeLLM()
     app = app_factory(llm_client=llm)
     data = app.test_client().post(
-        "/api/chat", json={"openid": "u1", "message": "明天北京天气怎么样"}
+        "/api/chat", json={"openid": "u1", "message": "今天股市涨了吗"}
     ).get_json()
     assert "不太清楚" in data["reply"]
     assert llm.calls == []

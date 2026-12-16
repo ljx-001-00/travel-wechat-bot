@@ -68,6 +68,32 @@ _INTENT_SECTION_KEYWORDS = {
     "itinerary": ("行程",),
 }
 
+# 城市限定加权：问题里点名了某城市时，该城市的段落在 RRF 分数上再乘系数，
+# 避免 200 城混检时同为「美食/交通」段的其它城市把目标城市挤下去。
+_CITY_BOOST = 2.5
+
+# 切块结果按（目录 + 文件列表签名）缓存：测试/多实例重复创建 RagService 时不用反复分词
+_CHUNK_CACHE = {}
+
+
+def _infer_file_city(text):
+    """从 Markdown 第一个一级标题推断城市名（如「# 杭州 HANGZHOU」→ 杭州）。"""
+    for line in str(text or "").splitlines():
+        s = line.strip()
+        if s.startswith("# "):
+            m = re.match(r"#\s*([\u4e00-\u9fff]{2,8})", s)
+            if m:
+                return re.sub(r"(旅游)?知识库$", "", m.group(1))
+            break
+    return ""
+
+
+def _chunk_city(section, file_city):
+    """段落所属城市：优先取「城市 · 小节」前缀，否则用文件级城市。"""
+    if " · " in (section or ""):
+        return section.split(" · ", 1)[0].strip()
+    return file_city
+
 
 def _tokenize(text):
     """jieba 分词并过滤标点/停用词，用于 BM25 与关键词覆盖率（天数写法先归一化）。"""
@@ -196,6 +222,10 @@ class RagService:
         self._lock = threading.Lock()
         self._search_lock = threading.Lock()
         self.chunks = self._load_chunks()
+        self._city_names = sorted(
+            {c.get("city", "") for c in self.chunks if c.get("city")},
+            key=len, reverse=True,
+        )
         self._bm25 = BM25Plus([c["tokens"] for c in self.chunks]) if self.chunks else None
         self._embedder = None
         self._chunk_vecs = None
@@ -209,18 +239,30 @@ class RagService:
         return len(self.chunks)
 
     def _load_chunks(self):
-        """读取知识库目录下全部 markdown 并切块。"""
+        """读取知识库目录下全部 markdown 并切块（同目录同文件签名命中内存缓存）。"""
         chunks = []
         if not self.knowledge_dir.is_dir():
             logger.warning("知识库目录不存在: %s", self.knowledge_dir)
             return chunks
-        for path in sorted(self.knowledge_dir.glob("*.md")):
+        files = sorted(self.knowledge_dir.glob("*.md"))
+        signature = (
+            str(self.knowledge_dir.resolve()),
+            tuple((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in files),
+        )
+        cached = _CHUNK_CACHE.get(signature)
+        if cached is not None:
+            return cached
+        for path in files:
             try:
                 text = path.read_text(encoding="utf-8")
             except Exception as exc:  # noqa: BLE001
                 logger.warning("读取知识库文件失败 %s: %s", path, exc)
                 continue
-            chunks.extend(_split_markdown(text, path.name))
+            file_city = _infer_file_city(text)
+            for chunk in _split_markdown(text, path.name):
+                chunk["city"] = _chunk_city(chunk.get("section", ""), file_city)
+                chunks.append(chunk)
+        _CHUNK_CACHE[signature] = chunks
         return chunks
 
     def _load_embedder(self):
@@ -298,13 +340,40 @@ class RagService:
         if not q_tokens:
             return []
 
+        query_text = str(query or "")
+        mentioned_cities = {c for c in self._city_names if c in query_text}
+        boost_keywords = _INTENT_SECTION_KEYWORDS.get(intent or "", ())
+
         bm25_hits = []
+        bm25_scores = None
         if self._bm25 is not None:
-            scores = self._bm25.get_scores(q_tokens)
-            ranked = sorted(range(len(self.chunks)), key=lambda i: scores[i], reverse=True)[:10]
+            bm25_scores = self._bm25.get_scores(q_tokens)
+            ranked = sorted(range(len(self.chunks)), key=lambda i: bm25_scores[i], reverse=True)[:10]
             bm25_hits = [
-                {"idx": i, "bm25_score": float(scores[i])} for i in ranked if scores[i] > 0
+                {"idx": i, "bm25_score": float(bm25_scores[i])}
+                for i in ranked if bm25_scores[i] > 0
             ]
+
+        # 候选池补充：问题点名了城市 或 有目标章节意图时，把「目标城市 + 目标章节」里
+        # 与问题有词重叠的段落直接拉进候选池——200 城混检时全局 top10 常漏掉目标段。
+        if mentioned_cities or boost_keywords:
+            seen_idx = {h["idx"] for h in bm25_hits}
+            for idx, chunk in enumerate(self.chunks):
+                if idx in seen_idx:
+                    continue
+                if mentioned_cities and chunk.get("city") not in mentioned_cities:
+                    continue
+                if boost_keywords:
+                    hay = "%s %s" % (chunk.get("top_section", ""), chunk.get("section", ""))
+                    if not any(kw in hay for kw in boost_keywords):
+                        continue
+                elif not mentioned_cities:
+                    continue
+                if _coverage(q_tokens, chunk["tokens"]) < _MIN_COVERAGE:
+                    continue
+                base = float(bm25_scores[idx]) if bm25_scores is not None else 0.0
+                bm25_hits.append({"idx": idx, "bm25_score": max(base, 0.01)})
+                seen_idx.add(idx)
 
         vector_hits = []
         with self._search_lock:
@@ -323,6 +392,7 @@ class RagService:
             if cov >= _MIN_COVERAGE or item.get("vector_score", 0.0) >= _MIN_VECTOR_SCORE:
                 entry = {
                     "source": chunk["source"],
+                    "city": chunk.get("city", ""),
                     "top_section": chunk.get("top_section", ""),
                     "section": chunk["section"],
                     "text": chunk["text"],
@@ -337,17 +407,22 @@ class RagService:
         if not relevant:
             return []
 
-        # 意图 → 章节加权：命中章节的段落分数 ×_SECTION_BOOST，优先进入 top_k
-        boost_keywords = _INTENT_SECTION_KEYWORDS.get(intent or "", ())
+        # 意图 → 章节加权 + 城市限定加权，命中者优先进入 top_k
         for entry in relevant:
             boost = 1.0
+            section_hit = False
             if boost_keywords:
                 hay = "%s %s" % (entry.get("top_section", ""), entry.get("section", ""))
                 if any(kw in hay for kw in boost_keywords):
-                    boost = _SECTION_BOOST
+                    boost *= _SECTION_BOOST
+                    section_hit = True
+            if mentioned_cities and entry.get("city") in mentioned_cities:
+                boost *= _CITY_BOOST
             entry["boost"] = boost
+            entry["section_hit"] = section_hit
             entry["score"] = entry["score"] * boost
-        relevant.sort(key=lambda e: e["score"], reverse=True)
+        # 目标章节的段落永远排在非目标章节前面，再按加权分排序
+        relevant.sort(key=lambda e: (1 if e.get("section_hit") else 0, e["score"]), reverse=True)
 
         if self.use_reranker:
             reranked = self._maybe_rerank(query, relevant, top_k)
