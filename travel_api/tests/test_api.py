@@ -101,7 +101,8 @@ def test_rag_answer_with_mock_llm_and_log(app_factory):
     assert len(llm.calls) == 1
     user_msg = llm.calls[0]["messages"][-1]["content"]
     assert "参考资料" in user_msg and "米粉" in user_msg
-    assert llm.calls[0]["max_tokens"] == 600
+    assert llm.calls[0]["max_tokens"] == 400
+    assert llm.calls[0]["timeout"] <= 4.3
     rows = db_rows()
     assert len(rows) == 1
     assert rows[0]["openid"] == "u1"

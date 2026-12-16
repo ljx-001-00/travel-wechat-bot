@@ -107,9 +107,9 @@ _CN_NUM = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6,
 
 
 def parse_days(text, default=2):
-    """从问题中解析行程天数（1–7 天，解析不到默认 2 天）。"""
+    """从问题中解析行程天数（1–7 天，解析不到默认 2 天；兼容英日韩的 days/日間/일）。"""
     t = str(text or "")
-    m = re.search(r"(\d+)\s*(?:天|日游)", t)
+    m = re.search(r"(\d+)\s*(?:天|日游|days?\b|日間|일)", t, re.I)
     if m:
         days = int(m.group(1))
     else:

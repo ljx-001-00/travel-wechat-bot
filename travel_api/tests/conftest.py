@@ -67,6 +67,8 @@ def app_factory(monkeypatch, tmp_path):
             "GENERATION_MODE": "dify" if dify_client is not None else "local",
             "DIFY_API_KEY": "",
             "DIFY_WORKFLOW_URL": "https://api.dify.ai/v1/workflows/run",
+            "LLM_TIMEOUT_S": "4.2",
+            "LLM_ENABLE_THINKING": "0",
             "API_KEY": "",
             "TRAVEL_API_KEY": "",
             "RATE_LIMIT_PER_MIN": "100",

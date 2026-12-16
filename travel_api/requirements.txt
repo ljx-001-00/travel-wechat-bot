@@ -7,6 +7,7 @@ requests>=2.31
 # 模型与检索
 openai>=1.30
 sentence-transformers>=3.0
+fastembed>=0.4
 rank-bm25>=0.2.2
 jieba>=0.42
 numpy>=1.26

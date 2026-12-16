@@ -31,8 +31,9 @@ cd travel_api
 python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 cp .env.example .env                                 # 按实际填写，.env 不入库
-python -m pytest tests -q                            # 36 个测试（mock，不耗额度）
+python -m pytest tests -q                            # 64 个测试（mock，不耗额度）
 python run_questions.py --mock                       # 36 个验收问题（含 6 个直答问，mock）
+python bench_latency.py --mock                       # 三问冒烟 + 延迟验收（mock）
 python app.py                                        # 启动服务（waitress）
 ```
 

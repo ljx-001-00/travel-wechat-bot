@@ -159,17 +159,23 @@ def _reply_max_chars(channel, intent, lang):
     return 150 if intent == "itinerary" else 120
 
 
-def _build_messages(message, intent, chunks, history, max_chars, want_json, days, visited_cities, lang="zh"):
-    """拼装系统提示词与用户消息（参考资料 + 历史摘要 + 问题 + 回复语言要求）。"""
+def _build_messages(message, intent, chunks, history, max_chars, want_json, days, visited_cities,
+                    lang="zh", template_skeleton=None):
+    """拼装系统提示词与用户消息（参考资料/行程骨架 + 历史摘要 + 问题 + 回复语言要求）。"""
     system = _SYSTEM_PROMPT.format(max_chars=max_chars)
     system += "\n6. 回复语言：%s（必须用与用户问题相同的语言回答）。" % i18n.reply_language(lang)
     if intent == "itinerary":
-        system += "\n本次是行程规划任务。"
+        system += "\n本次是行程规划任务：每天最多 4 个停靠点，每个停靠点一句话，直接给按天要点。"
+        if template_skeleton:
+            system += "\n已命中行程模板骨架，只需在骨架上润色措辞、控制字数，不要新增或替换模板外的景点。"
     if want_json:
         visited = "、".join(str(x) for x in visited_cities) if visited_cities else "无"
         system += "\n" + _ITINERARY_JSON_HINT.replace("{days}", str(days))
         system += "用户已去过的城市：%s。" % visited
-    parts = ["参考资料：\n" + _format_context(chunks)]
+    if template_skeleton:
+        parts = ["行程模板骨架（必须按此骨架润色，不要替换景点）：\n" + template_skeleton]
+    else:
+        parts = ["参考资料：\n" + _format_context(chunks)]
     if history:
         parts.append("对话历史摘要（用于理解指代）：\n" + history)
     parts.append("用户问题：" + message)
@@ -179,7 +185,8 @@ def _build_messages(message, intent, chunks, history, max_chars, want_json, days
     ]
 
 
-def _build_instruction(intent, history, channel, max_chars, want_json, days, visited_cities, lang="zh"):
+def _build_instruction(intent, history, channel, max_chars, want_json, days, visited_cities,
+                       lang="zh", template_skeleton=None):
     """拼装发给 Dify 工作流的补充要求（字数、语言、行程格式、对话历史摘要）。
 
     这些内容放在 instruction 输入里，不混进 query，避免干扰 Dify 知识库检索。
@@ -197,8 +204,8 @@ def _build_instruction(intent, history, channel, max_chars, want_json, days, vis
     if want_json:
         visited = "、".join(str(x) for x in visited_cities) if visited_cities else "无"
         parts.append(
-            "本次是行程规划任务，日程天数 %d 天；用户已去过的城市：%s，避免重复推荐这些城市的核心景点。"
-            % (days, visited)
+            "本次是行程规划任务，日程天数 %d 天；每天最多 4 个停靠点、每个点一句话；"
+            "用户已去过的城市：%s，避免重复推荐这些城市的核心景点。" % (days, visited)
         )
         parts.append(
             "只输出严格 JSON（不要 markdown 代码块），格式："
@@ -206,7 +213,15 @@ def _build_instruction(intent, history, channel, max_chars, want_json, days, vis
             '"items": [{"time": "上午", "name": "象鼻山", "note": "游玩约1小时"}]}]}'
         )
     elif intent == "itinerary":
-        parts.append("本次是行程规划任务，日程天数 %d 天，请给出精简行程（每天一行）。" % days)
+        parts.append(
+            "本次是行程规划任务，日程天数 %d 天；每天最多 4 个停靠点、每个点一句话，请给出精简行程（每天一行）。"
+            % days
+        )
+    if template_skeleton:
+        parts.append(
+            "已命中行程模板骨架，请只基于骨架润色措辞、控制字数，不要新增或替换模板外的景点：\n"
+            + template_skeleton
+        )
     if history:
         parts.append("对话历史摘要（用于理解指代）：\n" + history)
     return "\n".join(parts)
@@ -341,13 +356,23 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             # 3. 意图路由（外语用映射出的中文关键词路由）
             intent = route_intent(route_text)
             history = get_session(openid)
+            days = parse_days(message)
             max_chars = _reply_max_chars(channel, intent, lang)
             want_json = channel == "api" and intent == "itinerary"
-            timeout = 20.0
+            # LLM 超时预算：默认 4.2s（env LLM_TIMEOUT_S），公众号链路再受 5 秒总预算约束
+            timeout = _env_float("LLM_TIMEOUT_S", 4.2)
             if deadline is not None:
-                timeout = deadline - time.monotonic()
+                timeout = min(timeout, deadline - time.monotonic())
                 if timeout <= 0.05:
                     raise LLMTimeout("微信 5 秒预算已用尽")
+
+            # 行程两段式：先查本地行程模板骨架（毫秒级），命中则 LLM 只润色/格式化，未命中再全量生成
+            template_skeleton = None
+            if intent == "itinerary":
+                tpl = rag.get_itinerary_template(days, hint_text=route_text)
+                if tpl:
+                    template_skeleton = tpl["text"]
+                    logger.info("行程模板命中: %s（%s 天）", tpl.get("section"), days)
 
             # 4. 生成：Dify 云端工作流（检索 + DeepSeek）或本地 RAG + DeepSeek
             if use_dify:
@@ -356,7 +381,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                     dify_query = "%s\n（检索关键词：%s）" % (message, localized)
                 instruction = _build_instruction(
                     intent, history, channel, max_chars, want_json,
-                    parse_days(message), visited_cities, lang=lang,
+                    days, visited_cities, lang=lang, template_skeleton=template_skeleton,
                 )
                 try:
                     raw = dify.run_workflow(
@@ -365,7 +390,15 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                 except DifyTimeout as exc:
                     raise LLMTimeout(str(exc)) from exc
             else:
-                chunks = rag.search(route_text, top_k=4)
+                if template_skeleton:
+                    chunks = [{
+                        "source": tpl.get("source", ""),
+                        "top_section": tpl.get("top_section", ""),
+                        "section": tpl.get("section", ""),
+                        "text": template_skeleton,
+                    }]
+                else:
+                    chunks = rag.search(route_text, top_k=4, intent=intent)
                 if not chunks:
                     if intent == "chat" and i18n.is_greeting(message):
                         reply = i18n.t("chat_fallback", lang)
@@ -375,9 +408,12 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                     return finished(reply, intent)
                 messages = _build_messages(
                     message, intent, chunks, history, max_chars, want_json,
-                    parse_days(message), visited_cities, lang=lang,
+                    days, visited_cities, lang=lang, template_skeleton=template_skeleton,
                 )
-                max_tokens = _env_int("WECHAT_MAX_TOKENS", 220) if channel == "wechat" else 600
+                if channel == "wechat":
+                    max_tokens = _env_int("WECHAT_MAX_TOKENS", 220)
+                else:
+                    max_tokens = 600 if intent == "itinerary" else 400
                 raw = llm.chat(messages, timeout=timeout, max_tokens=max_tokens, temperature=0.3)
 
             itinerary = None
