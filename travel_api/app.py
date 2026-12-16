@@ -19,6 +19,7 @@ load_dotenv(_BASE_DIR / ".env")
 
 from db import Database
 from dify_client import DifyClient, DifyError, DifyTimeout
+import i18n
 from intent_router import (
     asks_transport_direction, blocked_reply, detect_sensitive, is_fact_query, parse_days, route_intent,
 )
@@ -30,15 +31,7 @@ from wechat_adapter import (
 
 logger = logging.getLogger(__name__)
 
-# ==================== 固定话术 ====================
-NO_KB_REPLY = "这个我还不太清楚，换个桂林旅游相关的问题问我吧～"
-CHAT_FALLBACK_REPLY = "你好～我是桂林旅游小助手，可以问我景点、美食、交通、住宿、预算和行程安排～"
-TIMEOUT_REPLY_WECHAT = "这个问题需要多查一会儿，请稍后再发一次~"
-TIMEOUT_REPLY_API = "AI 助手暂时开小差了，请稍后再试。"
-BUSY_REPLY = "当前提问的人有点多，请稍后再试~"
-RATE_LIMIT_REPLY = "问得有点快，稍等一下再试"
-NON_TEXT_REPLY = "请直接发送文字问题，比如「桂林三天怎么玩」~"
-FALLBACK_REPLY = "抱歉，我这边出了点小问题，请稍后再试。"
+# 固定话术（兜底/限流/敏感/欢迎语等）按语言从中英日韩 i18n.TEXTS 取
 
 _MAX_MESSAGE_CHARS = 500
 _FACT_INTENT = {"spot": "spots", "transport": "transport", "hotel": "hotel"}
@@ -157,9 +150,19 @@ def _itinerary_text(itinerary):
     return "；".join(lines)
 
 
-def _build_messages(message, intent, chunks, history, max_chars, want_json, days, visited_cities):
-    """拼装系统提示词与用户消息（参考资料 + 历史摘要 + 问题）。"""
+def _reply_max_chars(channel, intent, lang):
+    """各渠道/语言/意图的回复字数上限（公众号 5 秒短答；英文按字符算更紧，放宽上限）。"""
+    if channel != "wechat":
+        return 600
+    if lang == "en":
+        return 240 if intent == "itinerary" else 220
+    return 150 if intent == "itinerary" else 120
+
+
+def _build_messages(message, intent, chunks, history, max_chars, want_json, days, visited_cities, lang="zh"):
+    """拼装系统提示词与用户消息（参考资料 + 历史摘要 + 问题 + 回复语言要求）。"""
     system = _SYSTEM_PROMPT.format(max_chars=max_chars)
+    system += "\n6. 回复语言：%s（必须用与用户问题相同的语言回答）。" % i18n.reply_language(lang)
     if intent == "itinerary":
         system += "\n本次是行程规划任务。"
     if want_json:
@@ -176,12 +179,14 @@ def _build_messages(message, intent, chunks, history, max_chars, want_json, days
     ]
 
 
-def _build_instruction(intent, history, channel, max_chars, want_json, days, visited_cities):
-    """拼装发给 Dify 工作流的补充要求（字数、行程格式、对话历史摘要）。
+def _build_instruction(intent, history, channel, max_chars, want_json, days, visited_cities, lang="zh"):
+    """拼装发给 Dify 工作流的补充要求（字数、语言、行程格式、对话历史摘要）。
 
     这些内容放在 instruction 输入里，不混进 query，避免干扰 Dify 知识库检索。
     """
-    parts = []
+    parts = [
+        "回复语言：%s（必须用与用户问题相同的语言回答）。" % i18n.reply_language(lang)
+    ]
     if channel == "wechat":
         parts.append(
             "回复渠道：微信公众号被动回复，须在 5 秒内完成，请直接给结论，不超过 %d 字。" % max_chars
@@ -300,6 +305,10 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
         intent = "chat"
         visited_cities = visited_cities or []
         message = str(message or "").strip()[:_MAX_MESSAGE_CHARS]
+        lang = i18n.detect_lang(message)
+        localize = (lambda s: s) if lang == "zh" else (lambda s: i18n.localize_query(s, lang))
+        localized = localize(message)
+        route_text = localized or message
 
         def finished(reply, final_intent, itinerary=None):
             latency_ms = int((time.monotonic() - t0) * 1000)
@@ -315,10 +324,11 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             # 1. 敏感拦截（不调模型）
             level = detect_sensitive(message)
             if level:
-                return finished(blocked_reply(level), "blocked")
+                return finished(blocked_reply(level, lang), "blocked")
 
-            # 2. 结构化直答：查 travel_facts（毫秒级，查不到再走 RAG）
-            if is_fact_query(message):
+            # 2. 结构化直答：中文问题查 travel_facts（毫秒级模板）；
+            #    外语问题不套中文模板，交给后面检索+模型用同语言回答
+            if lang == "zh" and is_fact_query(message):
                 fact = db.match_fact(message, prefer_transport=asks_transport_direction(message))
                 if fact:
                     intent = _FACT_INTENT.get(fact.get("type"), "spots")
@@ -328,12 +338,10 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                     update_session(openid, message, reply)
                     return finished(reply, intent)
 
-            # 3. 意图路由
-            intent = route_intent(message)
+            # 3. 意图路由（外语用映射出的中文关键词路由）
+            intent = route_intent(route_text)
             history = get_session(openid)
-            max_chars = 120 if channel == "wechat" else 600
-            if channel == "wechat" and intent == "itinerary":
-                max_chars = 150
+            max_chars = _reply_max_chars(channel, intent, lang)
             want_json = channel == "api" and intent == "itinerary"
             timeout = 20.0
             if deadline is not None:
@@ -343,28 +351,31 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
             # 4. 生成：Dify 云端工作流（检索 + DeepSeek）或本地 RAG + DeepSeek
             if use_dify:
+                dify_query = message
+                if lang != "zh" and localized:
+                    dify_query = "%s\n（检索关键词：%s）" % (message, localized)
                 instruction = _build_instruction(
                     intent, history, channel, max_chars, want_json,
-                    parse_days(message), visited_cities,
+                    parse_days(message), visited_cities, lang=lang,
                 )
                 try:
                     raw = dify.run_workflow(
-                        query=message, user=openid, instruction=instruction, timeout=timeout
+                        query=dify_query, user=openid, instruction=instruction, timeout=timeout
                     )
                 except DifyTimeout as exc:
                     raise LLMTimeout(str(exc)) from exc
             else:
-                chunks = rag.search(message, top_k=4)
+                chunks = rag.search(route_text, top_k=4)
                 if not chunks:
-                    if intent == "chat" and re.match(r"^(你好|您好|hi|hello|在吗|哈喽|嗨)", message, re.I):
-                        reply = CHAT_FALLBACK_REPLY
+                    if intent == "chat" and i18n.is_greeting(message):
+                        reply = i18n.t("chat_fallback", lang)
                     else:
-                        reply = NO_KB_REPLY
+                        reply = i18n.t("no_kb", lang)
                     update_session(openid, message, reply)
                     return finished(reply, intent)
                 messages = _build_messages(
                     message, intent, chunks, history, max_chars, want_json,
-                    parse_days(message), visited_cities,
+                    parse_days(message), visited_cities, lang=lang,
                 )
                 max_tokens = _env_int("WECHAT_MAX_TOKENS", 220) if channel == "wechat" else 600
                 raw = llm.chat(messages, timeout=timeout, max_tokens=max_tokens, temperature=0.3)
@@ -384,19 +395,19 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
         except LLMTimeout:
             logger.warning("LLM 超时 openid=%s channel=%s", openid, channel)
-            fallback = TIMEOUT_REPLY_WECHAT if channel == "wechat" else TIMEOUT_REPLY_API
+            fallback = i18n.t("timeout_wechat" if channel == "wechat" else "timeout_api", lang)
             return finished(fallback, intent)
         except LLMError as exc:
             logger.warning("LLM 调用失败 openid=%s channel=%s: %s", openid, channel, exc)
-            fallback = TIMEOUT_REPLY_WECHAT if channel == "wechat" else TIMEOUT_REPLY_API
+            fallback = i18n.t("timeout_wechat" if channel == "wechat" else "timeout_api", lang)
             return finished(fallback, intent)
         except DifyError as exc:
             logger.warning("Dify 调用失败 openid=%s channel=%s: %s", openid, channel, exc)
-            fallback = TIMEOUT_REPLY_WECHAT if channel == "wechat" else TIMEOUT_REPLY_API
+            fallback = i18n.t("timeout_wechat" if channel == "wechat" else "timeout_api", lang)
             return finished(fallback, intent)
         except Exception:  # noqa: BLE001
             logger.exception("问答处理异常 openid=%s channel=%s", openid, channel)
-            return finished(FALLBACK_REPLY, intent)
+            return finished(i18n.t("fallback", lang), intent)
 
     # ==================== 路由 ====================
     @app.route("/health")
@@ -426,7 +437,8 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
         if not isinstance(visited, list):
             visited = []
         if not rate_limiter.allow("api:" + openid):
-            return jsonify({"reply": RATE_LIMIT_REPLY, "intent": "chat", "itinerary": None, "latency_ms": 0})
+            lang = i18n.detect_lang(message)
+            return jsonify({"reply": i18n.t("rate_limit", lang), "intent": "chat", "itinerary": None, "latency_ms": 0})
         result = answer(openid, message, visited_cities=visited, channel="api")
         return jsonify(result)
 
@@ -468,7 +480,10 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             return xml
 
         if msg_type != "text":
-            return Response(xml_reply(NON_TEXT_REPLY), mimetype="application/xml")
+            return Response(xml_reply(i18n.t("non_text", "zh")), mimetype="application/xml")
+
+        content = msg.get("Content", "")
+        lang = i18n.detect_lang(content)
 
         # 微信重试同一 MsgId：直接复用上次回复，不再调模型/落库
         cached = reply_cache.get(msg_id)
@@ -476,7 +491,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             return Response(xml_reply(cached), mimetype="application/xml")
 
         if not rate_limiter.allow("wechat:" + from_user):
-            return Response(xml_reply(RATE_LIMIT_REPLY), mimetype="application/xml")
+            return Response(xml_reply(i18n.t("rate_limit", lang)), mimetype="application/xml")
 
         max_conc = _env_int("WECHAT_MAX_CONCURRENCY", 8)
         with inflight_lock:
@@ -486,16 +501,16 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                 inflight["count"] += 1
                 over = False
         if over:
-            return Response(xml_reply(BUSY_REPLY), mimetype="application/xml")
+            return Response(xml_reply(i18n.t("busy", lang)), mimetype="application/xml")
 
         try:
             budget = _env_float("WECHAT_SYNC_TIMEOUT", 4.2)
             deadline = time.monotonic() + budget
-            result = answer(from_user, msg.get("Content", ""), channel="wechat", deadline=deadline)
+            result = answer(from_user, content, channel="wechat", deadline=deadline)
             reply_text = result["reply"]
         except Exception:  # noqa: BLE001
             logger.exception("公众号问答异常")
-            reply_text = TIMEOUT_REPLY_WECHAT
+            reply_text = i18n.t("timeout_wechat", lang)
         finally:
             with inflight_lock:
                 inflight["count"] -= 1

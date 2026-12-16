@@ -12,7 +12,9 @@
   → 被动回复 XML（5 秒预算，超时回兜底话术）
 ```
 
-`POST /api/chat`（JSON，`X-API-Key` 鉴权 + 限流）保留给调试与小程序（M2）；`GET /health` 健康检查。
+`POST /api/chat`（JSON，`TRAVEL_API_KEY` 鉴权 + 限流）保留给调试与小程序（M2）；`GET /health` 健康检查。
+
+支持中英日韩（中文 / English / 日本語 / 한국어）：自动识别问题语言、固定话术按语言返回、提示词要求同语言回复，本地检索带跨语言关键词映射。
 
 ## 目录
 

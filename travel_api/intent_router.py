@@ -21,14 +21,7 @@ _SENSITIVE_L2 = [
     r"举报到", r"举报你们", r"举报投诉",
 ]
 
-_REPLY_L3 = (
-    "请文明用语哦～我可以帮您解答桂林旅游问题，但不接受人身攻击。"
-    "有具体的景点、行程、美食等问题可以直接问我。"
-)
-_REPLY_L2 = (
-    "如果旅途中遇到问题，建议保留凭证并通过景区或官方渠道反馈处理；"
-    "也可以告诉我具体情况，我帮您看看怎么安排更合适。"
-)
+# 固定话术已移到 i18n.TEXTS（中/英/日/韩），这里不再保留中文副本
 
 
 def detect_sensitive(text):
@@ -43,9 +36,10 @@ def detect_sensitive(text):
     return 0
 
 
-def blocked_reply(level):
-    """敏感命中时的固定话术（旅游客服语境，不调模型）。"""
-    return _REPLY_L3 if level == 3 else _REPLY_L2
+def blocked_reply(level, lang="zh"):
+    """敏感命中时的固定话术（旅游客服语境，不调模型；按语言返回）。"""
+    import i18n
+    return i18n.t("blocked_l3" if level == 3 else "blocked_l2", lang)
 
 
 # ==================== 事实类问题（结构化直答）====================
