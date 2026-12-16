@@ -1,0 +1,272 @@
+[
+  {
+    "id": 1,
+    "question": "桂林有哪些必去的景点？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 10,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 2,
+    "question": "象鼻山好玩吗？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 3,
+    "question": "两江四湖夜游值得去吗？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 8,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 4,
+    "question": "漓江竹筏漂流好玩吗？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 5,
+    "question": "芦笛岩溶洞值得去吗？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 6,
+    "question": "龙脊梯田有什么好玩的？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 7,
+    "question": "东西巷晚上逛什么？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 8,
+    "question": "遇龙河和漓江哪个更值得去？",
+    "expected_intent": "spots",
+    "intent": "spots",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 9,
+    "question": "桂林米粉哪家好吃？",
+    "expected_intent": "food",
+    "intent": "food",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 10,
+    "question": "阳朔啤酒鱼推荐去哪吃？",
+    "expected_intent": "food",
+    "intent": "food",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 11,
+    "question": "桂林油茶是什么味道？",
+    "expected_intent": "food",
+    "intent": "food",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 12,
+    "question": "桂林有什么特产可以带回家？",
+    "expected_intent": "food",
+    "intent": "food",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 13,
+    "question": "东西巷附近有什么小吃？",
+    "expected_intent": "food",
+    "intent": "food",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 14,
+    "question": "两江机场到市区怎么走？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 15,
+    "question": "桂林北站离市区远吗？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 16,
+    "question": "去阳朔坐大巴还是高铁方便？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 8,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 17,
+    "question": "桂林市区交通方便吗？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 18,
+    "question": "从桂林怎么去兴坪古镇？",
+    "expected_intent": "transport",
+    "intent": "transport",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 19,
+    "question": "桂林住宿住哪个区域方便？",
+    "expected_intent": "hotel",
+    "intent": "hotel",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 20,
+    "question": "阳朔西街附近的民宿吵不吵？",
+    "expected_intent": "hotel",
+    "intent": "hotel",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 21,
+    "question": "遇龙河周边有什么好的酒店？",
+    "expected_intent": "hotel",
+    "intent": "hotel",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 22,
+    "question": "带老人去桂林住哪里比较安静？",
+    "expected_intent": "hotel",
+    "intent": "hotel",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 23,
+    "question": "去桂林玩三天大概要花多少钱？",
+    "expected_intent": "budget",
+    "intent": "budget",
+    "latency_ms": 7,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 24,
+    "question": "桂林旅游人均消费大概多少？",
+    "expected_intent": "budget",
+    "intent": "budget",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 25,
+    "question": "桂林景点门票贵不贵？",
+    "expected_intent": "budget",
+    "intent": "budget",
+    "latency_ms": 5,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 26,
+    "question": "两个人去桂林预算 3000 够吗？",
+    "expected_intent": "budget",
+    "intent": "budget",
+    "latency_ms": 6,
+    "reply_len": 23,
+    "reply": "（mock 回答）已根据参考资料生成简短答复。"
+  },
+  {
+    "id": 27,
+    "question": "桂林三天怎么玩？",
+    "expected_intent": "itinerary",
+    "intent": "itinerary",
+    "latency_ms": 6,
+    "reply_len": 28,
+    "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
+  },
+  {
+    "id": 28,
+    "question": "求一份桂林两天一夜的行程安排",
+    "expected_intent": "itinerary",
+    "intent": "itinerary",
+    "latency_ms": 6,
+    "reply_len": 28,
+    "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
+  },
+  {
+    "id": 29,
+    "question": "桂林 1 日游路线推荐",
+    "expected_intent": "itinerary",
+    "intent": "itinerary",
+    "latency_ms": 6,
+    "reply_len": 28,
+    "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
+  },
+  {
+    "id": 30,
+    "question": "第一次去桂林，四天怎么安排比较合理？",
+    "expected_intent": "itinerary",
+    "intent": "itinerary",
+    "latency_ms": 5,
+    "reply_len": 28,
+    "reply": "D1 象鼻山、东西巷；D2 漓江到阳朔（mock 行程）"
+  }
+]

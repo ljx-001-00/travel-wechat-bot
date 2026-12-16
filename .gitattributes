@@ -1,0 +1,4 @@
+# 统一用 LF，避免 Windows 下提交的 shell/systemd 脚本在 Linux 容器里带 CRLF
+* text=auto eol=lf
+*.png binary
+*.jpg binary

@@ -1,0 +1,17 @@
+[Unit]
+Description=Altare 隧道守护（断线自动重连）
+After=network-online.target travel-api.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/travel_api
+EnvironmentFile=-/opt/travel_api/.env
+ExecStart=/opt/travel_api/deploy/tunnel-supervisor.sh
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

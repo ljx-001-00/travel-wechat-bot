@@ -1,0 +1,300 @@
+# -*- coding: utf-8 -*-
+"""检索封装：复用 rag-knowledge-base 的混合检索逻辑（BM25 + 向量 + RRF）。
+
+单份知识库文档在启动时切块并常驻内存，不做 faiss 持久化；
+嵌入模型首次使用时懒加载，加载失败自动降级为纯 BM25。
+"""
+
+import logging
+import os
+import re
+import threading
+from pathlib import Path
+
+import jieba
+import numpy as np
+from rank_bm25 import BM25Plus
+
+logger = logging.getLogger(__name__)
+
+_BASE_DIR = Path(__file__).resolve().parent
+
+# 只过滤语气词/疑问词，保留「吃/住/玩/去」等可能有内容指向的词
+_STOPWORDS = {
+    "的", "了", "吗", "呢", "啊", "吧", "呀", "嘛", "么", "哦", "嗯",
+    "是", "在", "有", "和", "与", "及", "或", "也", "都", "就", "很", "太",
+    "我", "你", "他", "她", "它", "我们", "你们", "他们", "一下", "一个",
+    "请问", "请", "帮", "想", "要", "去", "来", "还", "能", "可以",
+    "什么", "怎么", "怎么样", "如何", "哪里", "哪儿", "哪个", "哪家", "哪些",
+    "多少", "是不是", "告诉", "知道", "推荐", "比较", "大概", "附近",
+}
+_PUNCT_RE = re.compile(r"^[\s\W_]+$", re.UNICODE)
+_HEADING_RE = re.compile(r"^(#{2,3})\s*(.+?)\s*$")
+
+
+def _tokenize(text):
+    """jieba 分词并过滤标点/停用词，用于 BM25 与关键词覆盖率。"""
+    tokens = []
+    for w in jieba.lcut(str(text or "")):
+        w = w.strip().lower()
+        if not w or _PUNCT_RE.match(w) or w in _STOPWORDS:
+            continue
+        tokens.append(w)
+    return tokens
+
+
+def _split_markdown(text, source, max_chars=300):
+    """按 ## / ### 小节切块，块内按空行分段，相邻小段合并到 max_chars 以内。"""
+    blocks = []
+    top_section = ""
+    section = ""
+    buf = []
+
+    def flush():
+        para = "\n".join(x for x in buf if x.strip()).strip()
+        buf.clear()
+        if para:
+            blocks.append((section, para))
+
+    for line in text.splitlines():
+        m = _HEADING_RE.match(line.strip())
+        if m:
+            flush()
+            title = m.group(2)
+            if m.group(1) == "##":
+                top_section = title
+                section = title
+            else:
+                section = "%s / %s" % (top_section, title) if top_section else title
+            continue
+        if not line.strip():
+            flush()
+            continue
+        buf.append(line.strip())
+    flush()
+
+    chunks = []
+    for sec, para in blocks:
+        prefix = "【%s】" % sec if sec else ""
+        if chunks and chunks[-1]["section"] == sec and len(chunks[-1]["text"]) + len(para) <= max_chars:
+            chunks[-1]["text"] += "\n" + para
+            chunks[-1]["tokens"] = _tokenize(chunks[-1]["text"])
+        else:
+            text_full = prefix + para
+            chunks.append({
+                "source": source,
+                "section": sec,
+                "text": text_full,
+                "tokens": _tokenize(text_full),
+            })
+    return chunks
+
+
+def _rrf_fuse(vector_hits, bm25_hits, k=60):
+    """RRF 融合：score = sum(1 / (k + rank))，按 chunk 下标合并两路结果。"""
+    fused = {}
+    for rank, hit in enumerate(vector_hits, start=1):
+        entry = fused.setdefault(hit["idx"], {"idx": hit["idx"], "rrf_score": 0.0})
+        entry["rrf_score"] += 1.0 / (k + rank)
+        entry["vector_score"] = max(entry.get("vector_score", 0.0), hit["vector_score"])
+    for rank, hit in enumerate(bm25_hits, start=1):
+        entry = fused.setdefault(hit["idx"], {"idx": hit["idx"], "rrf_score": 0.0})
+        entry["rrf_score"] += 1.0 / (k + rank)
+        entry["bm25_score"] = max(entry.get("bm25_score", 0.0), hit["bm25_score"])
+    return sorted(fused.values(), key=lambda x: x["rrf_score"], reverse=True)
+
+
+def _coverage(q_tokens, chunk_tokens):
+    """关键词覆盖率：问题词有多少比例出现在段落里（防无关问题硬凑答案）。"""
+    if not q_tokens:
+        return 0.0
+    unique_q = set(q_tokens)
+    pool = set(chunk_tokens)
+    hit = sum(1 for t in unique_q if t in pool)
+    return hit / len(unique_q)
+
+
+class _OnnxReranker:
+    """ONNX 交叉编码器重排（参考 rag-knowledge-base 的 reranker_onnx.py）。"""
+
+    def __init__(self, model_dir, tokenizer_cls):
+        import onnxruntime as ort
+        model_path = os.path.join(model_dir, "model.onnx")
+        if not os.path.isfile(model_path):
+            raise FileNotFoundError(model_path)
+        self.session = ort.InferenceSession(model_path, providers=["CPUExecutionProvider"])
+        self.tokenizer = tokenizer_cls.from_pretrained(model_dir)
+        self.input_names = {i.name for i in self.session.get_inputs()}
+
+    def rerank(self, query, hits, top_k):
+        """对候选段落按 (query, doc) 得分重排，返回 top_k。"""
+        pairs = [[query, h["text"]] for h in hits]
+        enc = self.tokenizer(pairs, padding=True, truncation=True, max_length=512, return_tensors="np")
+        feeds = {k: v for k, v in enc.items() if k in self.input_names}
+        logits = self.session.run(None, feeds)[0]
+        scores = [float(x[-1]) for x in logits]
+        order = sorted(range(len(hits)), key=lambda i: scores[i], reverse=True)[:top_k]
+        out = []
+        for i in order:
+            item = dict(hits[i])
+            item["rerank_score"] = scores[i]
+            out.append(item)
+        return out
+
+
+class RagService:
+    """知识库检索服务：启动时切块建 BM25，向量索引按需懒加载。"""
+
+    def __init__(self, knowledge_dir=None, embed_model=None, top_k=4):
+        """加载 knowledge/ 下全部 *.md 并构建内存索引。"""
+        self.knowledge_dir = Path(
+            knowledge_dir or os.environ.get("KNOWLEDGE_DIR") or (_BASE_DIR / "knowledge")
+        )
+        self.embed_model_name = embed_model or os.environ.get("EMBED_MODEL", "BAAI/bge-small-zh-v1.5")
+        self.provider = (os.environ.get("EMBED_PROVIDER", "st") or "st").strip().lower()
+        self.top_k = int(top_k)
+        self.use_reranker = os.environ.get("USE_RERANKER", "0").strip() == "1"
+        self._lock = threading.Lock()
+        self._search_lock = threading.Lock()
+        self.chunks = self._load_chunks()
+        self._bm25 = BM25Plus([c["tokens"] for c in self.chunks]) if self.chunks else None
+        self._embedder = None
+        self._chunk_vecs = None
+        self._embed_failed = False
+        self._reranker = None
+        self._reranker_ready = False
+
+    @property
+    def kb_chunks(self):
+        """知识库切块数量（/health 用）。"""
+        return len(self.chunks)
+
+    def _load_chunks(self):
+        """读取知识库目录下全部 markdown 并切块。"""
+        chunks = []
+        if not self.knowledge_dir.is_dir():
+            logger.warning("知识库目录不存在: %s", self.knowledge_dir)
+            return chunks
+        for path in sorted(self.knowledge_dir.glob("*.md")):
+            try:
+                text = path.read_text(encoding="utf-8")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("读取知识库文件失败 %s: %s", path, exc)
+                continue
+            chunks.extend(_split_markdown(text, path.name))
+        return chunks
+
+    def _ensure_index_ready(self):
+        """懒加载嵌入模型并计算块向量；失败降级为纯 BM25。"""
+        with self._lock:
+            if self._embed_failed or self._chunk_vecs is not None:
+                return self._embedder is not None and self._chunk_vecs is not None
+            if self.provider == "none":
+                logger.info("EMBED_PROVIDER=none，使用纯 BM25 检索")
+                self._embed_failed = True
+                return False
+            try:
+                from sentence_transformers import SentenceTransformer
+                self._embedder = SentenceTransformer(self.embed_model_name)
+                if self.chunks:
+                    vecs = self._embedder.encode(
+                        [c["text"] for c in self.chunks],
+                        normalize_embeddings=True,
+                        show_progress_bar=False,
+                    )
+                    self._chunk_vecs = np.asarray(vecs, dtype="float32")
+                else:
+                    self._chunk_vecs = np.zeros((0, 0), dtype="float32")
+                logger.info("嵌入模型已加载: %s（%d 块）", self.embed_model_name, len(self.chunks))
+                return True
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("嵌入模型加载失败，降级为纯 BM25: %s", exc)
+                self._embed_failed = True
+                self._embedder = None
+                return False
+
+    def warm_up(self):
+        """启动预热：提前加载嵌入模型并算好块向量，避免首个请求吃冷启动。"""
+        self._ensure_index_ready()
+
+    def _vector_hits(self, query):
+        """向量召回（模型未就绪或出错时返回空列表）。"""
+        try:
+            qv = self._embedder.encode([query], normalize_embeddings=True, show_progress_bar=False)[0]
+            sims = np.asarray(self._chunk_vecs, dtype="float32") @ np.asarray(qv, dtype="float32")
+            ranked = np.argsort(-sims)[:10]
+            return [{"idx": int(i), "vector_score": float(sims[i])} for i in ranked]
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("向量检索失败，降级为纯 BM25: %s", exc)
+            return []
+
+    def search(self, query, top_k=None):
+        """混合检索入口：返回 top_k 个相关段落；全部不相关时返回空列表。"""
+        top_k = int(top_k or self.top_k)
+        if not self.chunks or not str(query or "").strip():
+            return []
+        q_tokens = _tokenize(query)
+        if not q_tokens:
+            return []
+
+        bm25_hits = []
+        if self._bm25 is not None:
+            scores = self._bm25.get_scores(q_tokens)
+            ranked = sorted(range(len(self.chunks)), key=lambda i: scores[i], reverse=True)[:10]
+            bm25_hits = [
+                {"idx": i, "bm25_score": float(scores[i])} for i in ranked if scores[i] > 0
+            ]
+
+        vector_hits = []
+        with self._search_lock:
+            if self._ensure_index_ready():
+                vector_hits = self._vector_hits(query)
+
+        fused = _rrf_fuse(vector_hits, bm25_hits, k=60)
+        if not fused:
+            return []
+
+        # 相关性闸门：关键词覆盖率或向量相似度过线才算相关
+        relevant = []
+        for item in fused:
+            chunk = self.chunks[item["idx"]]
+            cov = _coverage(q_tokens, chunk["tokens"])
+            if cov >= 0.4 or item.get("vector_score", 0.0) >= 0.45:
+                entry = {
+                    "source": chunk["source"],
+                    "section": chunk["section"],
+                    "text": chunk["text"],
+                    "score": item["rrf_score"],
+                    "coverage": cov,
+                }
+                if "vector_score" in item:
+                    entry["vector_score"] = item["vector_score"]
+                if "bm25_score" in item:
+                    entry["bm25_score"] = item["bm25_score"]
+                relevant.append(entry)
+        if not relevant:
+            return []
+        if self.use_reranker:
+            reranked = self._maybe_rerank(query, relevant, top_k)
+            if reranked is not None:
+                return reranked
+        return relevant[:top_k]
+
+    def _maybe_rerank(self, query, hits, top_k):
+        """可选重排（USE_RERANKER=1 才懒加载；缺依赖/模型时自动跳过）。"""
+        if not self._reranker_ready:
+            self._reranker_ready = True
+            try:
+                from transformers import AutoTokenizer
+                model_dir = os.environ.get("RERANKER_DIR", str(_BASE_DIR / "models" / "reranker"))
+                self._reranker = _OnnxReranker(model_dir, AutoTokenizer)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("重排器不可用，跳过重排: %s", exc)
+                self._reranker = None
+        if self._reranker is None:
+            return None
+        try:
+            return self._reranker.rerank(query, hits, top_k)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("重排失败，沿用原排序: %s", exc)
+            return None

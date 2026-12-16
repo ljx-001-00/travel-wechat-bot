@@ -1,0 +1,19 @@
+# Web 服务
+flask>=3.0
+waitress>=3.0
+python-dotenv>=1.0
+requests>=2.31
+
+# 模型与检索
+openai>=1.30
+sentence-transformers>=3.0
+rank-bm25>=0.2.2
+jieba>=0.42
+numpy>=1.26
+
+# 公众号回调（安全模式另需 cryptography）
+wechatpy>=1.8
+cryptography>=42.0
+
+# 测试
+pytest>=8.0

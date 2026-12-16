@@ -1,0 +1,11 @@
+[Unit]
+Description=每 2 分钟巡检 travel_api 与隧道
+
+[Timer]
+OnBootSec=60
+OnUnitActiveSec=120
+AccuracySec=10s
+Unit=healthcheck.service
+
+[Install]
+WantedBy=timers.target

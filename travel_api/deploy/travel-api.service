@@ -1,0 +1,20 @@
+[Unit]
+Description=travel_api 公众号旅游问答服务
+After=network-online.target
+Wants=network-online.target
+# 60 秒内最多重启 5 次，避免配置错误时死循环刷日志
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/travel_api
+EnvironmentFile=/opt/travel_api/.env
+ExecStart=/opt/travel_api/.venv/bin/python /opt/travel_api/app.py
+Restart=always
+RestartSec=3
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

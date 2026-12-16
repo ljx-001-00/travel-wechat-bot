@@ -1,0 +1,37 @@
+# travel-wechat-bot
+
+万里须行 · 桂林旅游问答微信公众号机器人（个人未认证订阅号，5 秒被动回复短答）。
+
+## 架构
+
+```
+微信服务器 → GET/POST /wechat/callback（验签/XML/安全模式）
+  → 敏感拦截 → travel_facts 直答 / 意图路由
+  → Dify 云端工作流（知识库检索 + DeepSeek 生成）
+     或本地 RAG（BM25+向量+RRF）+ DeepSeek（GENERATION_MODE=local 降级）
+  → 被动回复 XML（5 秒预算，超时回兜底话术）
+```
+
+`POST /api/chat`（JSON，`X-API-Key` 鉴权 + 限流）保留给调试与小程序（M2）；`GET /health` 健康检查。
+
+## 目录
+
+- `travel_api/`：服务代码、测试、知识库（`knowledge/guilin.md`）、验收问题
+- `travel_api/deploy/`：systemd 单元、隧道守护（断线自动重连）、健康巡检
+- `travel_api/DIFY_SETUP.md`：Dify 云端工作流配置步骤
+- `deploy-runbook.md`：部署手册（Altare 沙箱 + 隧道 + 公众号后台）
+- `work-order-M1.md`：工作单
+
+## 快速开始
+
+```bash
+cd travel_api
+python -m venv .venv && source .venv/bin/activate   # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                                 # 按实际填写，.env 不入库
+python -m pytest tests -q                            # 32 个测试（mock，不耗额度）
+python run_questions.py --mock                       # 30 个验收问题（mock）
+python app.py                                        # 启动服务（waitress）
+```
+
+生产部署（Dify 云工作流、systemd、隧道、公众号后台）见 `deploy-runbook.md` 与 `travel_api/DIFY_SETUP.md`。

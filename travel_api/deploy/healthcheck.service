@@ -1,0 +1,8 @@
+[Unit]
+Description=travel_api 健康巡检（本机 + 隧道）
+After=network-online.target travel-api.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/opt/travel_api/.env
+ExecStart=/opt/travel_api/deploy/healthcheck.sh
