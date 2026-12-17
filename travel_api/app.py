@@ -491,15 +491,29 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
         if request.method == "GET":
             return Response(request.args.get("echostr", ""), mimetype="text/plain")
 
-        # ---- POST：解析微信消息（明文 / 安全模式）----
+        # ---- POST：解析微信消息（明文 / 兼容 / 安全模式按请求自适应）----
+        # 仅当 query encrypt_type=aes 或推送 XML 含 Encrypt 字段时才解密；回复只在本次
+        # 请求是密文时才加密。避免「已配 WECHAT_AES_KEY、后台仍是明文推送」时解密失败静默丢回复。
         cipher = None
         try:
             raw = request.get_data(as_text=True)
             aes_key = os.environ.get("WECHAT_AES_KEY", "")
-            if aes_key:
+            encrypt_type = (request.args.get("encrypt_type") or "").strip().lower()
+            probe = None
+            try:
+                probe = parse_xml(raw)
+            except Exception:  # noqa: BLE001
+                probe = None
+            has_encrypt_field = bool(probe and probe.get("Encrypt"))
+            is_encrypted = encrypt_type == "aes" or has_encrypt_field
+            if is_encrypted and aes_key:
                 cipher = WeChatCipher(token, aes_key, os.environ.get("WECHAT_APPID", ""))
                 raw = cipher.decrypt(raw, request.args.get("msg_signature", ""), timestamp, nonce)
-            msg = parse_xml(raw)
+                msg = parse_xml(raw)
+            else:
+                if is_encrypted and not aes_key:
+                    logger.warning("收到加密推送但未配置 WECHAT_AES_KEY，无法解密")
+                msg = probe if probe is not None else parse_xml(raw)
         except Exception:  # noqa: BLE001
             logger.exception("解析微信消息失败")
             return Response("success", mimetype="text/plain")

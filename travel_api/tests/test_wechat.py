@@ -164,6 +164,55 @@ def test_wechat_rate_limit(app_factory):
     assert len(llm.calls) == 2
 
 
+def test_plain_push_works_when_aes_key_set(app_factory):
+    """已配置 WECHAT_AES_KEY、但后台仍是明文推送时，应照常明文处理并明文回复。"""
+    aes_key = base64.b64encode(os.urandom(32)).decode().rstrip("=")
+    llm = FakeLLM(reply="明文推送也能正常回复。")
+    app = app_factory(llm_client=llm, WECHAT_AES_KEY=aes_key, WECHAT_APPID="wx1234567890abcdef")
+    client = app.test_client()
+    resp = client.post(
+        "/wechat/callback", query_string=_query(),
+        data=_text_xml(content="桂林米粉哪家好吃", msg_id="90001").encode("utf-8"),
+        content_type="application/xml",
+    )
+    assert resp.status_code == 200
+    msg = _parse(resp.get_data(as_text=True))
+    assert msg.get("Content") == "明文推送也能正常回复。"
+    assert "Encrypt" not in msg
+    assert len(llm.calls) == 1
+
+
+def test_safe_mode_with_encrypt_type_query_param(app_factory):
+    """安全模式推送带 encrypt_type=aes 时正常解密并按密文回复。"""
+    from wechatpy.crypto import WeChatCrypto
+    token = "testtoken"
+    aes_key = base64.b64encode(os.urandom(32)).decode().rstrip("=")
+    appid = "wx1234567890abcdef"
+    llm = FakeLLM(reply="encrypt_type 参数回复。")
+    app = app_factory(llm_client=llm, WECHAT_AES_KEY=aes_key, WECHAT_APPID=appid)
+    client = app.test_client()
+    crypto = WeChatCrypto(token, aes_key, appid)
+    plain = _text_xml(content="桂林米粉哪家好吃", msg_id="90002")
+    timestamp, nonce = "1700000000", "nonce789"
+    enc_xml = crypto.encrypt_message(plain, nonce, timestamp)
+    enc_fields = _parse(enc_xml)
+    q = _query(token=token, timestamp=timestamp, nonce=nonce)
+    q["msg_signature"] = enc_fields["MsgSignature"]
+    q["encrypt_type"] = "aes"
+    q["openid"] = "openid_1"
+    resp = client.post(
+        "/wechat/callback", query_string=q,
+        data=enc_xml.encode("utf-8"), content_type="application/xml",
+    )
+    assert resp.status_code == 200
+    outer = _parse(resp.get_data(as_text=True))
+    assert "Encrypt" in outer
+    decrypted = crypto.decrypt_message(
+        resp.get_data(as_text=True), outer["MsgSignature"], outer["TimeStamp"], outer["Nonce"]
+    )
+    assert _parse(decrypted)["Content"] == "encrypt_type 参数回复。"
+
+
 def test_safe_mode_encrypt_roundtrip(app_factory):
     from wechatpy.crypto import WeChatCrypto
     token = "testtoken"

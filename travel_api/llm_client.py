@@ -22,6 +22,14 @@ class LLMTimeout(LLMError):
     """模型调用超时。"""
 
 
+def _env_int(name, default):
+    """读整型环境变量，非法值回退默认值。"""
+    try:
+        return int(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
 def _env_bool(name, default=False):
     """读布尔型环境变量：1/true/yes/on 为 True，0/false/no/off 为 False。"""
     raw = os.environ.get(name)
@@ -51,10 +59,17 @@ class DeepSeekClient:
         self._client = None
 
     def _get_client(self):
-        """懒加载 OpenAI SDK 客户端。"""
+        """懒加载 OpenAI SDK 客户端。
+
+        显式 max_retries=0（env LLM_MAX_RETRIES 默认 0）：SDK 默认会重试 2 次，
+        4.2s 只是单次尝试超时，重试会把最坏耗时拖到 12s+，击穿微信 5 秒被动回复预算。
+        """
         if self._client is None:
             from openai import OpenAI
-            self._client = OpenAI(api_key=self.api_key, base_url=self.base_url)
+            max_retries = max(0, _env_int("LLM_MAX_RETRIES", 0))
+            self._client = OpenAI(
+                api_key=self.api_key, base_url=self.base_url, max_retries=max_retries
+            )
         return self._client
 
     def _create(self, base_kwargs, enable_thinking):

@@ -249,3 +249,61 @@ def test_llm_client_retries_without_thinking_param_when_rejected(monkeypatch):
     assert len(comp.calls) == 2
     assert "extra_body" in comp.calls[0]
     assert "extra_body" not in comp.calls[1]
+
+
+# ==================== M1-LAT2：SDK 重试关闭 + 超时兜底预算 ====================
+def test_llm_client_openai_max_retries_zero(monkeypatch):
+    """构造 OpenAI 客户端时必须显式传 max_retries=0（默认值），防止重试击穿 4.2s 预算。"""
+    monkeypatch.delenv("LLM_MAX_RETRIES", raising=False)
+    captured = {}
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.max_retries = kwargs.get("max_retries")
+
+    monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
+    client = _patch_llm_client(monkeypatch)
+    inst = client._get_client()
+    assert captured.get("max_retries") == 0
+    assert inst.max_retries == 0
+    # 真实 OpenAI SDK 构造出的客户端同样应为 0 重试
+    from llm_client import DeepSeekClient
+    real = DeepSeekClient(api_key="sk-test")
+    assert real._get_client().max_retries == 0
+
+
+def test_llm_client_max_retries_env_override(monkeypatch):
+    captured = {}
+
+    class FakeOpenAI:
+        def __init__(self, **kwargs):
+            captured.update(kwargs)
+            self.max_retries = kwargs.get("max_retries")
+
+    monkeypatch.setattr("openai.OpenAI", FakeOpenAI)
+    monkeypatch.setenv("LLM_MAX_RETRIES", "1")
+    client = _patch_llm_client(monkeypatch)
+    inst = client._get_client()
+    assert captured.get("max_retries") == 1 and inst.max_retries == 1
+
+
+def test_llm_timeout_returns_fallback_within_budget(app_factory):
+    """模拟 LLM 长时间无响应：接口应在预算内返回兜底文案且不抛 500。"""
+    import time
+    from llm_client import LLMTimeout
+
+    class SlowThenTimeoutLLM:
+        def chat(self, messages, timeout=4.2, max_tokens=400, temperature=0.3):
+            assert timeout <= 4.3, "单次超时预算应来自 LLM_TIMEOUT_S=4.2"
+            raise LLMTimeout("simulated timeout")
+
+    app = app_factory(llm_client=SlowThenTimeoutLLM())
+    t0 = time.time()
+    resp = app.test_client().post(
+        "/api/chat", json={"openid": "u1", "message": "桂林有什么好吃的"}
+    )
+    elapsed = time.time() - t0
+    assert resp.status_code == 200
+    assert elapsed < 4.5
+    assert "稍后" in resp.get_json()["reply"]
