@@ -18,7 +18,9 @@ LANGUAGE_NAMES = {
 TEXTS = {
     "zh": {
         "no_kb": "这个我还不太清楚，换个桂林旅游相关的问题问我吧～",
-        "chat_fallback": "你好～我是桂林旅游小助手，可以问我景点、美食、交通、住宿、预算和行程安排～",
+        "chat_fallback": "你好～我是万里须行旅游助手，可以问我全国 200 城的景点、美食、交通、住宿、预算和行程安排～",
+        "intro": "你好～我是万里须行旅游助手，可以问我全国 200 城的景点、美食、交通、住宿、预算和行程安排～",
+        "continue_hint": "（回复「继续」看后面）",
         "timeout_wechat": "这个问题需要多查一会儿，请稍后再发一次~",
         "timeout_api": "AI 助手暂时开小差了，请稍后再试。",
         "busy": "当前提问的人有点多，请稍后再试~",
@@ -30,7 +32,9 @@ TEXTS = {
     },
     "en": {
         "no_kb": "I'm not sure about that yet. Feel free to ask me something else about traveling in Guilin!",
-        "chat_fallback": "Hi! I'm your Guilin travel assistant. Ask me about attractions, food, transport, hotels, budgets, or itineraries.",
+        "chat_fallback": "Hi! I'm 万里须行旅游助手 (Wanli Xuxing Travel Assistant). Ask me about attractions, food, transport, hotels, budgets, or itineraries for 200 cities across China.",
+        "intro": "I'm 万里须行旅游助手 (Wanli Xuxing Travel Assistant), your travel guide for 200 cities across China. Ask me about attractions, food, transport, hotels, budgets, or itineraries.",
+        "continue_hint": ' (Reply "continue" for the rest)',
         "timeout_wechat": "This one takes a bit longer to check. Please send it again in a moment~",
         "timeout_api": "The AI assistant is temporarily unavailable. Please try again later.",
         "busy": "Quite a few people are asking right now. Please try again shortly~",
@@ -42,7 +46,9 @@ TEXTS = {
     },
     "ja": {
         "no_kb": "すみません、その内容はまだよく分かりません。桂林の観光について別の質問をどうぞ～",
-        "chat_fallback": "こんにちは～桂林旅行アシスタントです。観光地、グルメ、交通、宿泊、予算、日程など何でも聞いてください～",
+        "chat_fallback": "こんにちは～万里须行旅游助手（ワンリシューシン旅行アシスタント）です。全国 200 都市の観光地、グルメ、交通、宿泊、予算、日程など何でも聞いてください～",
+        "intro": "万里须行旅游助手（ワンリシューシン旅行アシスタント）です。全国 200 都市の観光地、グルメ、交通、宿泊、予算、日程の質問にお答えします～",
+        "continue_hint": "（「続き」と送ると続きを表示します）",
         "timeout_wechat": "確認に少し時間がかかっています。もう一度送ってください～",
         "timeout_api": "AIアシスタントは一時的に応答できません。しばらくしてからお試しください。",
         "busy": "現在質問が集中しています。しばらくしてからお試しください～",
@@ -54,7 +60,9 @@ TEXTS = {
     },
     "ko": {
         "no_kb": "그 내용은 아직 잘 모르겠어요. 구이린 여행에 관한 다른 질문을 해 주세요~",
-        "chat_fallback": "안녕하세요~ 구이린 여행 도우미입니다. 관광지, 음식, 교통, 숙박, 예산, 일정 등 무엇이든 물어보세요~",
+        "chat_fallback": "안녕하세요~ 万里须行旅游助手(완리쉬싱 여행 도우미)입니다. 전국 200개 도시의 관광지, 음식, 교통, 숙박, 예산, 일정 등 무엇이든 물어보세요~",
+        "intro": "万里须行旅游助手(완리쉬싱 여행 도우미)입니다. 전국 200개 도시의 관광지, 음식, 교통, 숙박, 예산, 일정에 대해 물어보세요~",
+        "continue_hint": " (「계속」이라고 보내면 이어서 보여드려요)",
         "timeout_wechat": "이 질문은 확인에 조금 시간이 걸려요. 잠시 후 다시 보내 주세요~",
         "timeout_api": "AI 도우미가 일시적으로 응답할 수 없습니다. 잠시 후 다시 시도해 주세요.",
         "busy": "지금 질문이 많은 편이에요. 잠시 후 다시 시도해 주세요~",
@@ -104,6 +112,42 @@ def reply_language(lang):
 def is_greeting(text):
     """是否是打招呼/寒暄类短句（用于无检索结果时的友好兜底）。"""
     return bool(_GREETING_RE.match(str(text or "").strip()))
+
+
+_SELF_INTRO_RE = re.compile(
+    r"(你是谁|你叫什么|你叫啥|你是什么(机器人|助手|ai|东西)?|介绍.{0,4}自己|自我介绍|"
+    r"你是(谁|什么|ai|机器人)|你的名字|你有哪些功能|你能做什么|"
+    r"who are you|what are you|your name|introduce yourself|"
+    r"誰ですか|あなたは誰|何者ですか|自己紹介|"
+    r"누구세요|누구야|당신은 누구|자기소개)",
+    re.I,
+)
+
+
+def is_self_intro(text):
+    """是否在问「你是谁 / 你能做什么」类自我介绍问题。"""
+    return bool(_SELF_INTRO_RE.search(str(text or "")))
+
+
+# 续问短语（去掉空白与标点后整句匹配，避免拦截正常问题）
+_CONT_PHRASES = (
+    "然后呢", "然后", "继续", "接着说", "接着讲", "接着说呢", "继续说", "往下说",
+    "后面呢", "接下来呢", "再然后呢", "还有呢", "继续吧", "继续啊", "接着", "下一个",
+    "接着说吧", "继续说吧", "接着说下去", "后面", "接下来", "还有吗", "接着来",
+    "whatelse", "goon", "continue", "andthen", "next", "moredetails", "nextone",
+    "続き", "続きを見せて", "続きを教えて", "次は", "それで", "もっと", "もっと見せて",
+    "그다음", "그다음은", "계속", "다음", "다음은", "또뭐", "더보여줘",
+)
+_CONT_STRIP_RE = re.compile(r"[\s\?？!！。.,，~～…、:：\"'“”‘’]+")
+_CONT_FULL_RE = re.compile(r"^(?:" + "|".join(re.escape(p) for p in _CONT_PHRASES) + r")$", re.I)
+
+
+def is_continuation(text):
+    """是否是「然后呢 / 继续 / 接着说」类短续问（整句匹配）。"""
+    cleaned = _CONT_STRIP_RE.sub("", str(text or "")).lower()
+    if not cleaned:
+        return False
+    return bool(_CONT_FULL_RE.match(cleaned))
 
 
 # ==================== 跨语言检索关键词映射 ====================

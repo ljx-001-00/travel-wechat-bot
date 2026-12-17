@@ -76,12 +76,15 @@ class Database:
         return conn
 
     def init_schema(self):
-        """执行 schema.sql 建表（幂等）。"""
+        """执行 schema.sql 建表（幂等），并给旧库补 sessions.state 列。"""
         with open(_SCHEMA_PATH, "r", encoding="utf-8") as f:
             script = f.read()
         conn = self._connect()
         try:
             conn.executescript(script)
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(sessions)")}
+            if "state" not in columns:
+                conn.execute("ALTER TABLE sessions ADD COLUMN state TEXT DEFAULT ''")
             conn.commit()
         finally:
             conn.close()
@@ -146,6 +149,32 @@ class Database:
                 "ON CONFLICT(openid) DO UPDATE SET summary = excluded.summary, "
                 "updated_at = excluded.updated_at",
                 (openid, summary),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def get_session_state(self, openid):
+        """读取 openid 的会话续答状态（JSON 文本），没有返回空串。"""
+        conn = self._connect()
+        try:
+            row = conn.execute(
+                "SELECT state FROM sessions WHERE openid = ?", (openid,)
+            ).fetchone()
+            return (row["state"] or "") if row else ""
+        finally:
+            conn.close()
+
+    def save_session_state(self, openid, state_text):
+        """写入/更新 openid 的会话续答状态（不动 summary 列）。"""
+        conn = self._connect()
+        try:
+            conn.execute(
+                "INSERT INTO sessions(openid, summary, state, updated_at) "
+                "VALUES (?, '', ?, datetime('now','localtime')) "
+                "ON CONFLICT(openid) DO UPDATE SET state = excluded.state, "
+                "updated_at = excluded.updated_at",
+                (openid, state_text),
             )
             conn.commit()
         finally:

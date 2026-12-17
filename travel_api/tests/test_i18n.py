@@ -97,8 +97,8 @@ def test_non_zh_no_kb_fallback_localized(app_factory):
     assert d2["reply"] == i18n.t("chat_fallback", "ja")
 
 
-def test_wechat_english_reply_truncated_to_220(app_factory):
-    llm = FakeLLM(reply="A" * 400)
+def test_wechat_english_reply_truncated_with_continue_hint(app_factory):
+    llm = FakeLLM(reply="A" * 900)
     app = app_factory(llm_client=llm)
     client = app.test_client()
     resp = client.post(
@@ -107,8 +107,8 @@ def test_wechat_english_reply_truncated_to_220(app_factory):
         content_type="application/xml",
     )
     content = _parse(resp.get_data(as_text=True))["Content"]
-    assert len(content) <= 220
-    assert content.endswith("…")
+    assert len(content) <= 420
+    assert "continue" in content.lower()
     assert "English" in llm.calls[0]["messages"][0]["content"]
     rows = db_rows()
     assert rows[0]["channel"] == "wechat"

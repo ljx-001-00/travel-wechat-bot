@@ -125,7 +125,7 @@ def test_itinerary_template_polish_prompt_and_limits(app_factory):
     for spot in ("象鼻山", "漓江游船", "遇龙河"):
         assert spot in user
     assert "每天最多 4 个停靠点" in system
-    assert call["max_tokens"] == 600
+    assert call["max_tokens"] == 900
     assert call["timeout"] <= 4.3
 
 
@@ -152,7 +152,7 @@ def test_wechat_itinerary_uses_template_and_budget(app_factory):
     assert "象鼻山" in content
     call = llm.calls[0]
     assert "行程模板骨架" in call["messages"][-1]["content"]
-    assert call["max_tokens"] == 220
+    assert call["max_tokens"] == 550
     assert call["timeout"] <= 4.25
 
 

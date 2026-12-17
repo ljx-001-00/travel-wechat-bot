@@ -87,10 +87,11 @@ class DeepSeekClient:
             )
             return client.chat.completions.create(**base_kwargs)
 
-    def chat(self, messages, timeout=DEFAULT_TIMEOUT_S, max_tokens=DEFAULT_MAX_TOKENS, temperature=0.3):
-        """调用模型生成回复；超时抛 LLMTimeout，其它失败抛 LLMError。
+    def chat_result(self, messages, timeout=DEFAULT_TIMEOUT_S, max_tokens=DEFAULT_MAX_TOKENS, temperature=0.3):
+        """调用模型并返回 {"content", "finish_reason"}；超时抛 LLMTimeout，其它失败抛 LLMError。
 
         enable_thinking 由 env LLM_ENABLE_THINKING 控制，默认 0（关闭思考，压 5 秒预算）。
+        finish_reason=length 表示输出被 max_tokens 截断，调用方需续写或按句收尾。
         """
         if not self.api_key:
             raise LLMError("DEEPSEEK_API_KEY 未配置")
@@ -110,9 +111,17 @@ class DeepSeekClient:
                 raise LLMTimeout(str(exc)) from exc
             raise LLMError(str(exc)) from exc
         try:
-            content = (resp.choices[0].message.content or "").strip()
+            choice = resp.choices[0]
+            content = (choice.message.content or "").strip()
+            finish_reason = getattr(choice, "finish_reason", None)
         except Exception as exc:  # noqa: BLE001
             raise LLMError("模型返回格式异常: %s" % exc) from exc
         if not content:
             raise LLMError("模型返回空内容")
-        return content
+        return {"content": content, "finish_reason": finish_reason}
+
+    def chat(self, messages, timeout=DEFAULT_TIMEOUT_S, max_tokens=DEFAULT_MAX_TOKENS, temperature=0.3):
+        """兼容旧接口：只返回文本内容。"""
+        return self.chat_result(
+            messages, timeout=timeout, max_tokens=max_tokens, temperature=temperature
+        )["content"]

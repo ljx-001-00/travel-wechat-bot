@@ -37,7 +37,7 @@ _MAX_MESSAGE_CHARS = 500
 _FACT_INTENT = {"spot": "spots", "transport": "transport", "hotel": "hotel"}
 
 _SYSTEM_PROMPT = (
-    "你是桂林旅游问答助手，只基于给定的参考资料回答用户问题。\n"
+    "你是「万里须行旅游助手」，专注中国 200 城旅游问答，只基于给定的参考资料回答用户问题。\n"
     "要求：\n"
     "1. 只使用参考资料中的信息，资料里没有就回答「这个我还不太清楚」，不要编造；\n"
     "2. 涉及票价、开放时间、班次时，必须注明「以官方为准」；参考资料中的价格多为估算，"
@@ -96,12 +96,56 @@ def _strip_code_fence(raw):
     return re.sub(r"^```(?:json|text)?\s*|\s*```$", "", text, flags=re.S).strip()
 
 
-def _truncate(text, max_chars):
-    """超长截断并加省略号（公众号短答硬约束）。"""
+_SENTENCE_END = "。！？!?；;\n"
+_CLAUSE_END = "，,、：: "
+
+
+def _safe_truncate(text, max_chars):
+    """在句子边界处截断，返回 (head, remainder)，保证 head 不以半句话结尾。
+
+    优先句末标点（。！？!?；; 换行 / 英文句点），找不到再退到逗号、顿号、空格；
+    都没有才硬切（极端无标点长串）。
+    """
     text = str(text or "").strip()
-    if max_chars and len(text) > max_chars:
-        return text[: max_chars - 1] + "…"
-    return text
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text, ""
+    window = text[:max_chars]
+    cut = -1
+    for i in range(len(window) - 1, -1, -1):
+        ch = window[i]
+        if ch in _SENTENCE_END:
+            cut = i + 1
+            break
+        if ch == "." and (i + 1 == len(window) or window[i + 1] in " \n\"')"):
+            cut = i + 1
+            break
+    if cut < max(1, max_chars // 3):
+        cut = -1
+        for i in range(len(window) - 1, -1, -1):
+            if window[i] in _CLAUSE_END:
+                cut = i + 1
+                break
+    if cut <= 0:
+        cut = max_chars
+    head = text[:cut].rstrip()
+    rest = text[cut:].lstrip()
+    return head, rest
+
+
+def _segment_text(text, max_chars, lang):
+    """把回复切成首段；有剩余时在句末收尾并追加「继续」提示。
+
+    返回 (shown, remainder)：remainder 非空表示还有内容没发完，由会话状态保存供续问取用。
+    """
+    text = str(text or "").strip()
+    if max_chars <= 0 or len(text) <= max_chars:
+        return text, ""
+    hint = i18n.t("continue_hint", lang)
+    budget = max(1, max_chars - len(hint))
+    head, rest = _safe_truncate(text, budget)
+    if not rest:
+        return head, ""
+    return head + hint, rest
 
 
 def _extract_itinerary(raw):
@@ -152,16 +196,32 @@ def _itinerary_text(itinerary):
 
 
 def _reply_max_chars(channel, intent, lang):
-    """各渠道/语言/意图的回复字数上限（公众号 5 秒短答；英文按字符算更紧，放宽上限）。"""
+    """各渠道/语言/意图的回复字数上限。
+
+    - /api/chat：普通 600 字、行程 1600 字（网站/小程序可完整展示）；
+    - 微信公众号：单条被动回复受 5 秒预算与约 2048 字节上限约束，中文单条 320/480 字
+      （约 960/1440 字节），超长按句切段并追加「继续」提示，剩余内容存会话状态续发。
+    """
     if channel != "wechat":
-        return 600
+        return 1600 if intent == "itinerary" else 600
     if lang == "en":
-        return 240 if intent == "itinerary" else 220
-    return 150 if intent == "itinerary" else 120
+        return 700 if intent == "itinerary" else 420
+    return 480 if intent == "itinerary" else 320
+
+
+def _max_tokens_for(channel, intent):
+    """各渠道/意图的生成上限：行程放宽到能写完 5 日行程，普通问答 ≤400。"""
+    if channel == "wechat":
+        if intent == "itinerary":
+            return _env_int("WECHAT_ITINERARY_MAX_TOKENS", 550)
+        return _env_int("WECHAT_MAX_TOKENS", 220)
+    if intent == "itinerary":
+        return _env_int("ITINERARY_MAX_TOKENS", 900)
+    return 400
 
 
 def _build_messages(message, intent, chunks, history, max_chars, want_json, days, visited_cities,
-                    lang="zh", template_skeleton=None):
+                    lang="zh", template_skeleton=None, continuation=False, prev_answer=""):
     """拼装系统提示词与用户消息（参考资料/行程骨架 + 历史摘要 + 问题 + 回复语言要求）。"""
     system = _SYSTEM_PROMPT.format(max_chars=max_chars)
     system += "\n6. 回复语言：%s（必须用与用户问题相同的语言回答）。" % i18n.reply_language(lang)
@@ -169,6 +229,11 @@ def _build_messages(message, intent, chunks, history, max_chars, want_json, days
         system += "\n本次是行程规划任务：每天最多 4 个停靠点，每个停靠点一句话，直接给按天要点。"
         if template_skeleton:
             system += "\n已命中行程模板骨架，只需在骨架上润色措辞、控制字数，不要新增或替换模板外的景点。"
+    if continuation:
+        system += (
+            "\n这是续问：请接着上一轮回答继续或补充，不要重复已说内容；"
+            "如果上一轮是行程，请补全后续天数、注意事项或预算等未尽部分。"
+        )
     if want_json:
         visited = "、".join(str(x) for x in visited_cities) if visited_cities else "无"
         system += "\n" + _ITINERARY_JSON_HINT.replace("{days}", str(days))
@@ -179,6 +244,8 @@ def _build_messages(message, intent, chunks, history, max_chars, want_json, days
         parts = ["参考资料：\n" + _format_context(chunks)]
     if history:
         parts.append("对话历史摘要（用于理解指代）：\n" + history)
+    if continuation and prev_answer:
+        parts.append("上一轮你的回答（续写参考，不要重复）：\n" + prev_answer)
     parts.append("用户问题：" + message)
     return [
         {"role": "system", "content": system},
@@ -187,7 +254,7 @@ def _build_messages(message, intent, chunks, history, max_chars, want_json, days
 
 
 def _build_instruction(intent, history, channel, max_chars, want_json, days, visited_cities,
-                       lang="zh", template_skeleton=None):
+                       lang="zh", template_skeleton=None, continuation=False, prev_answer=""):
     """拼装发给 Dify 工作流的补充要求（字数、语言、行程格式、对话历史摘要）。
 
     这些内容放在 instruction 输入里，不混进 query，避免干扰 Dify 知识库检索。
@@ -223,6 +290,13 @@ def _build_instruction(intent, history, channel, max_chars, want_json, days, vis
             "已命中行程模板骨架，请只基于骨架润色措辞、控制字数，不要新增或替换模板外的景点：\n"
             + template_skeleton
         )
+    if continuation:
+        parts.append(
+            "这是续问：请接着上一轮回答继续或补充，不要重复已说内容；"
+            "若上一轮是行程，补全后续天数/注意事项/预算等未尽部分。"
+        )
+        if prev_answer:
+            parts.append("上一轮回答（续写参考，不要重复）：\n" + prev_answer)
     if history:
         parts.append("对话历史摘要（用于理解指代）：\n" + history)
     return "\n".join(parts)
@@ -270,6 +344,8 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
     session_cache = {}
     session_lock = threading.Lock()
+    state_cache = {}
+    state_lock = threading.Lock()
     reply_cache = ReplyCache()
     inflight = {"count": 0}
     inflight_lock = threading.Lock()
@@ -294,7 +370,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
 
     def update_session(openid, question, reply):
         """追加一轮问答摘要，只保留最近 2 轮；内存与 SQLite 双写。"""
-        entry = ("问：%s｜答：%s" % (question[:60], reply[:80])).replace("\n", " ").strip()
+        entry = ("问：%s｜答：%s" % (question[:60], reply[:160])).replace("\n", " ").strip()
         old = get_session(openid) or ""
         lines = [x for x in old.split("\n") if x.strip()]
         lines.append(entry)
@@ -313,6 +389,37 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             db.insert_qa_log(openid, message, reply, intent, latency_ms, channel=channel)
         except Exception:  # noqa: BLE001
             logger.exception("写入 qa_log 失败")
+
+    # ==================== 续答状态（内存 + SQLite sessions.state 双写）====================
+    def get_state(openid):
+        """取续答状态 dict：先内存，未命中读 SQLite 的 JSON；没有返回 {}。"""
+        with state_lock:
+            if openid in state_cache:
+                return dict(state_cache[openid])
+        raw = ""
+        try:
+            raw = db.get_session_state(openid) or ""
+        except Exception:  # noqa: BLE001
+            raw = ""
+        data = {}
+        if raw:
+            try:
+                data = json.loads(raw) or {}
+            except Exception:  # noqa: BLE001
+                data = {}
+        with state_lock:
+            state_cache[openid] = data
+        return dict(data)
+
+    def save_state(openid, state):
+        """保存续答状态：last_q / last_a / intent / remainder（未发完的剩余文本）。"""
+        data = dict(state or {})
+        with state_lock:
+            state_cache[openid] = data
+        try:
+            db.save_session_state(openid, json.dumps(data, ensure_ascii=False))
+        except Exception:  # noqa: BLE001
+            logger.exception("保存续答状态失败")
 
     # ==================== 核心问答链路 ====================
     def answer(openid, message, visited_cities=None, channel="api", deadline=None):
@@ -336,11 +443,132 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                 "latency_ms": latency_ms,
             }
 
+        def finish_full(full_reply, final_intent, itinerary=None):
+            """统一收尾：按句边界切段（超长带「继续」提示），存会话摘要与续答状态。"""
+            full_reply = str(full_reply or "").strip()
+            shown, remainder = _segment_text(
+                full_reply, _reply_max_chars(channel, final_intent, lang), lang
+            )
+            update_session(openid, message, shown)
+            save_state(openid, {
+                "last_q": message,
+                "last_a": full_reply[:1500],
+                "intent": final_intent,
+                "remainder": remainder,
+            })
+            if remainder:
+                logger.info("回复超长已切段 openid=%s intent=%s 剩余 %d 字",
+                            openid, final_intent, len(remainder))
+            return finished(shown, final_intent, itinerary)
+
+        def compute_timeout():
+            timeout = _env_float("LLM_TIMEOUT_S", 4.2)
+            if deadline is not None:
+                timeout = min(timeout, deadline - time.monotonic())
+                if timeout <= 0.05:
+                    raise LLMTimeout("微信 5 秒预算已用尽")
+            return timeout
+
+        def generate_local(messages, max_tokens, timeout, started):
+            """本地模型调用：保留 finish_reason；被 max_tokens 截断时在预算内自动续写一次。"""
+            if hasattr(llm, "chat_result"):
+                result = llm.chat_result(
+                    messages, timeout=timeout, max_tokens=max_tokens, temperature=0.3
+                )
+                content = result.get("content", "")
+                finish_reason = result.get("finish_reason")
+            else:  # 测试注入的 FakeLLM 只有 chat()
+                content = llm.chat(messages, timeout=timeout, max_tokens=max_tokens, temperature=0.3)
+                finish_reason = None
+            if finish_reason == "length":
+                logger.warning("LLM 输出被截断 finish_reason=length，尝试预算内续写一次")
+                remain = timeout - (time.monotonic() - started)
+                if remain > 0.6:
+                    cont_messages = list(messages) + [
+                        {"role": "assistant", "content": content},
+                        {"role": "user", "content": "继续上一条回答，从断点处接着写，不要重复已写内容，直接续写正文。"},
+                    ]
+                    try:
+                        extra = llm.chat(
+                            cont_messages, timeout=remain,
+                            max_tokens=min(max_tokens, 450), temperature=0.3,
+                        )
+                        if extra:
+                            sep = "" if content.endswith(("\n", " ")) else "\n"
+                            content = content + sep + str(extra).strip()
+                    except (LLMTimeout, LLMError) as exc:
+                        logger.warning("续写未完成（%s），按句收尾交给继续机制", exc)
+                else:
+                    logger.info("续写预算不足（剩余 %.2fs），按句收尾交给继续机制", remain)
+            return content
+
         try:
             # 1. 敏感拦截（不调模型）
             level = detect_sensitive(message)
             if level:
-                return finished(blocked_reply(level, lang), "blocked")
+                shown, _ = _segment_text(
+                    blocked_reply(level, lang),
+                    _reply_max_chars(channel, "blocked", lang), lang,
+                )
+                update_session(openid, message, shown)
+                return finished(shown, "blocked")
+
+            # 1.5 续问（然后呢 / 继续 / 接着说）：优先发上一轮剩余内容，否则带上文继续生成
+            if i18n.is_continuation(message):
+                state = get_state(openid)
+                st_intent = state.get("intent") or "chat"
+                pending = str(state.get("remainder") or "")
+                mc = _reply_max_chars(channel, st_intent, lang)
+                if pending:
+                    shown, rest = _segment_text(pending, mc, lang)
+                    state["remainder"] = rest
+                    update_session(openid, message, shown)
+                    save_state(openid, state)
+                    return finished(shown, st_intent)
+                last_q = str(state.get("last_q") or "").strip()
+                last_a = str(state.get("last_a") or "").strip()
+                if not last_a or not last_q:
+                    reply = i18n.t("no_kb", lang)
+                    update_session(openid, message, reply)
+                    return finished(reply, st_intent)
+                cont_intent = st_intent if st_intent != "chat" else route_intent(localize(last_q) or last_q)
+                cont_timeout = compute_timeout()
+                cont_started = time.monotonic()
+                history = get_session(openid)
+                if use_dify:
+                    instruction = _build_instruction(
+                        cont_intent, history, channel, mc, False, parse_days(last_q), [],
+                        lang=lang, continuation=True, prev_answer=last_a,
+                    )
+                    raw = dify.run_workflow(
+                        query=last_q, user=openid, instruction=instruction, timeout=cont_timeout
+                    )
+                else:
+                    last_route = localize(last_q) or last_q
+                    chunks = rag.search(last_route, top_k=4, intent=cont_intent)
+                    messages = _build_messages(
+                        last_q, cont_intent, chunks, history, mc, False,
+                        parse_days(last_q), [], lang=lang,
+                        continuation=True, prev_answer=last_a,
+                    )
+                    raw = generate_local(
+                        messages, _max_tokens_for(channel, cont_intent), cont_timeout, cont_started
+                    )
+                full_reply = _strip_code_fence(raw)
+                shown, rest = _segment_text(full_reply, mc, lang)
+                combined = (last_a + "\n" + full_reply)[:1500]
+                update_session(openid, message, shown)
+                save_state(openid, {
+                    "last_q": last_q,
+                    "last_a": combined,
+                    "intent": cont_intent,
+                    "remainder": rest,
+                })
+                return finished(shown, cont_intent)
+
+            # 1.6 自我介绍（你是谁 / 你能做什么）
+            if i18n.is_self_intro(message):
+                return finish_full(i18n.t("intro", lang), "chat")
 
             # 2. 结构化直答：中文问题查 travel_facts（毫秒级模板）；
             #    外语问题不套中文模板，交给后面检索+模型用同语言回答
@@ -348,11 +576,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                 fact = db.match_fact(message, prefer_transport=asks_transport_direction(message))
                 if fact:
                     intent = _FACT_INTENT.get(fact.get("type"), "spots")
-                    reply = _format_fact_reply(fact)
-                    if channel == "wechat":
-                        reply = _truncate(reply, 120)
-                    update_session(openid, message, reply)
-                    return finished(reply, intent)
+                    return finish_full(_format_fact_reply(fact), intent)
 
             # 3. 意图路由（外语用映射出的中文关键词路由）
             intent = route_intent(route_text)
@@ -360,12 +584,8 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
             days = parse_days(message)
             max_chars = _reply_max_chars(channel, intent, lang)
             want_json = channel == "api" and intent == "itinerary"
-            # LLM 超时预算：默认 4.2s（env LLM_TIMEOUT_S），公众号链路再受 5 秒总预算约束
-            timeout = _env_float("LLM_TIMEOUT_S", 4.2)
-            if deadline is not None:
-                timeout = min(timeout, deadline - time.monotonic())
-                if timeout <= 0.05:
-                    raise LLMTimeout("微信 5 秒预算已用尽")
+            timeout = compute_timeout()
+            started = time.monotonic()
 
             # 行程两段式：先查本地行程模板骨架（毫秒级），命中则 LLM 只润色/格式化，未命中再全量生成
             template_skeleton = None
@@ -406,16 +626,15 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                     else:
                         reply = i18n.t("no_kb", lang)
                     update_session(openid, message, reply)
+                    save_state(openid, {
+                        "last_q": message, "last_a": reply, "intent": intent, "remainder": "",
+                    })
                     return finished(reply, intent)
                 messages = _build_messages(
                     message, intent, chunks, history, max_chars, want_json,
                     days, visited_cities, lang=lang, template_skeleton=template_skeleton,
                 )
-                if channel == "wechat":
-                    max_tokens = _env_int("WECHAT_MAX_TOKENS", 220)
-                else:
-                    max_tokens = 600 if intent == "itinerary" else 400
-                raw = llm.chat(messages, timeout=timeout, max_tokens=max_tokens, temperature=0.3)
+                raw = generate_local(messages, _max_tokens_for(channel, intent), timeout, started)
 
             itinerary = None
             if want_json:
@@ -426,9 +645,7 @@ def create_app(llm_client=None, rag_service=None, dify_client=None):
                     reply = reply_json or _itinerary_text(itinerary)
             else:
                 reply = _strip_code_fence(raw)
-            reply = _truncate(reply, max_chars)
-            update_session(openid, message, reply)
-            return finished(reply, intent, itinerary)
+            return finish_full(reply, intent, itinerary)
 
         except LLMTimeout:
             logger.warning("LLM 超时 openid=%s channel=%s", openid, channel)

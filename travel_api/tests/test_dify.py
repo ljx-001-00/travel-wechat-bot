@@ -124,7 +124,7 @@ def test_dify_itinerary_json_and_visited(app_factory):
 
 
 def test_dify_wechat_limits_history_and_timeout(app_factory):
-    dify = FakeDify(reply="桂" * 300)
+    dify = FakeDify(reply="桂" * 800)
     app = app_factory(dify_client=dify)
     client = app.test_client()
     r1 = client.post(
@@ -132,9 +132,10 @@ def test_dify_wechat_limits_history_and_timeout(app_factory):
         data=_text_xml(msg_id="50001").encode("utf-8"), content_type="application/xml",
     )
     content = _parse(r1.get_data(as_text=True))["Content"]
-    assert len(content) <= 120
+    assert len(content) <= 320
+    assert "继续" in content
     call = dify.calls[0]
-    assert "120 字" in call["instruction"]
+    assert "320 字" in call["instruction"]
     assert call["timeout"] <= 4.3
     # 第二轮同 openid：instruction 里带上一轮摘要
     client.post(

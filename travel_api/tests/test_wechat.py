@@ -135,7 +135,7 @@ def test_sync_timeout_fallback_xml(app_factory):
 
 
 def test_overlong_reply_truncated(app_factory):
-    llm = FakeLLM(reply="桂" * 300)
+    llm = FakeLLM(reply="桂" * 800)
     app = app_factory(llm_client=llm)
     client = app.test_client()
     resp = client.post(
@@ -143,8 +143,9 @@ def test_overlong_reply_truncated(app_factory):
         data=_text_xml(msg_id="30001").encode("utf-8"), content_type="application/xml",
     )
     content = _parse(resp.get_data(as_text=True))["Content"]
-    assert len(content) <= 120
-    assert content.endswith("…")
+    assert len(content) <= 320
+    assert "继续" in content
+    assert not content.endswith("…")
 
 
 def test_wechat_rate_limit(app_factory):

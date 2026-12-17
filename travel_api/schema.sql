@@ -13,5 +13,5 @@ CREATE TABLE IF NOT EXISTS travel_facts (
 );
 
 CREATE TABLE IF NOT EXISTS sessions (
-  openid TEXT PRIMARY KEY, summary TEXT, updated_at TEXT
+  openid TEXT PRIMARY KEY, summary TEXT, state TEXT DEFAULT '', updated_at TEXT
 );
