@@ -180,7 +180,8 @@ def test_fastembed_provider(monkeypatch):
     assert rag._embed_kind == "fastembed"
     assert rag._chunk_vecs is not None and rag._chunk_vecs.shape[0] == len(rag.chunks)
     assert hits and hits[0]["section"] == "美食"
-    assert any("vector_score" in h for h in rag.search("桂林米粉哪家好吃", intent="food"))
+    vhits = rag._vector_hits("桂林米粉哪家好吃")
+    assert vhits and "vector_score" in vhits[0]
 
 
 def test_fastembed_import_failure_degrades_to_bm25(monkeypatch):

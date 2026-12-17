@@ -31,6 +31,7 @@ _STOPWORDS = {
     "请问", "请", "帮", "想", "要", "去", "来", "还", "能", "可以",
     "什么", "怎么", "怎么样", "如何", "哪里", "哪儿", "哪个", "哪家", "哪些",
     "多少", "是不是", "告诉", "知道", "推荐", "比较", "大概", "附近", "还有",
+    "游", "玩",
 }
 _PUNCT_RE = re.compile(r"^[\s\W_]+$", re.UNICODE)
 _HEADING_RE = re.compile(r"^(#{2,3})\s*(.+?)\s*$")
@@ -46,19 +47,25 @@ _HEADING_RE = re.compile(r"^(#{2,3})\s*(.+?)\s*$")
 _MIN_COVERAGE = 0.4
 _MIN_VECTOR_SCORE = 0.45
 
-# 天数写法归一化：两天 / 2 天 / 2 日 → 2日，让「两天怎么玩」能匹配「2 日」模板标题
+# 天数写法归一化：两天 / 2 天 / 2 日 / 三日游 / 2 天游 → 2日 / 3日，
+# 让「三天怎么玩」「成都三日游」能匹配「2 日」模板标题与「第 N 天」行程段
 _CN_NUM_MAP = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5,
                "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
-_DAY_TERM_RE = re.compile(r"(\d+|[一二两三四五六七八九十])\s*(?:天|日)(?!游)")
+_DAY_TERM_RE = re.compile(r"(\d+|[一二两三四五六七八九十])\s*(?:天|日)游?")
 
 
 def _normalize_day_terms(text):
-    """把「N 天 / N 日 / 两 天」统一成「N日」，查询与分段同一规则。"""
+    """把「N 天 / N 日 / N 日游 / N 天游」统一成「N日」，查询与分段同一规则。"""
     def _repl(match):
         raw = match.group(1)
         num = raw if raw.isdigit() else str(_CN_NUM_MAP.get(raw, ""))
         return (num + "日") if num else match.group(0)
     return _DAY_TERM_RE.sub(_repl, str(text or ""))
+
+
+# 实时天气不在知识库范围：问「天气/气温/下雨…」直接返回空走兜底，
+# 防止「天气」二字在季节/贴士段落里误命中被当成攻略回答
+_WEATHER_RE = re.compile(r"(天气|气温|下雨|降雨|降雪|下雪|冷不冷|热不热|晴天|阴天|台风|weather|天気|날씨)", re.I)
 
 # 意图 → 章节加权：命中对应章节的段落在 RRF 分数上乘加权系数，优先进入 top_k。
 # 例：intent=food 时「美食」段优先；intent=itinerary 时「行程模板/行程参考」段优先。
@@ -336,11 +343,13 @@ class RagService:
         top_k = int(top_k or self.top_k)
         if not self.chunks or not str(query or "").strip():
             return []
+        query_text = str(query or "")
+        if _WEATHER_RE.search(query_text):
+            return []  # 实时天气不在知识库范围，直接走兜底
         q_tokens = _tokenize(query)
         if not q_tokens:
             return []
 
-        query_text = str(query or "")
         mentioned_cities = {c for c in self._city_names if c in query_text}
         boost_keywords = _INTENT_SECTION_KEYWORDS.get(intent or "", ())
 
@@ -406,6 +415,14 @@ class RagService:
                 relevant.append(entry)
         if not relevant:
             return []
+
+        # 点名城市时硬过滤：只保留点名城市的段落，避免 top_k 混入异地城市的美食/交通段；
+        # 点名城市没有任何一段过线时返回空，走兜底（不拿别的城市硬凑答案）。
+        if mentioned_cities:
+            city_entries = [e for e in relevant if e.get("city") in mentioned_cities]
+            if not city_entries:
+                return []
+            relevant = city_entries
 
         # 意图 → 章节加权 + 城市限定加权，命中者优先进入 top_k
         for entry in relevant:
